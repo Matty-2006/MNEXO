@@ -4,6 +4,7 @@ import com.k2fsa.sherpa.onnx.GeneratedAudio
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsCallback
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import kotlinx.coroutines.CoroutineScope
@@ -29,12 +30,31 @@ import javax.sound.sampled.SourceDataLine
 class SherpaDesktopSpeaker(
     private val voiceDir: File?,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /** Voz natural Kokoro en lugar de Piper (ver [kokoro]). */
+    private val kokoro: KokoroVoice? = null,
 ) : Speaker {
 
+    /**
+     * Voz natural Kokoro (Apache-2.0): [modelDir] con model.onnx, voices.bin y tokens.txt (se descargan
+     * una vez); [espeakDir] = el diccionario español que ya trae la app; [speakerId] = 28 (Dora).
+     */
+    class KokoroVoice(val modelDir: File, val espeakDir: File, val speakerId: Int = DORA)
+
+    private fun installed(): Boolean = if (kokoro != null) {
+        File(kokoro.modelDir, "model.onnx").isFile && File(kokoro.modelDir, "voices.bin").isFile && kokoro.espeakDir.isDirectory
+    } else {
+        voiceDir.hasVoice()
+    }
+
     private val _state = MutableStateFlow<SpeakerState>(
-        if (voiceDir.hasVoice()) SpeakerState.Idle else SpeakerState.Unavailable(VoiceProblem.ENGINE_ERROR),
+        if (installed()) SpeakerState.Idle else SpeakerState.Unavailable(VoiceProblem.ENGINE_ERROR),
     )
     override val state: StateFlow<SpeakerState> = _state.asStateFlow()
+
+    /** Llamar después de descargar la voz: queda lista para hablar. */
+    fun refresh() {
+        if (installed() && _state.value is SpeakerState.Unavailable) _state.value = SpeakerState.Idle
+    }
 
     private val engineLock = Mutex()
     private val playLock = Mutex()
@@ -45,7 +65,7 @@ class SherpaDesktopSpeaker(
     @Volatile private var line: SourceDataLine? = null
 
     override fun speak(text: String, rate: SpeechRate) {
-        if (!voiceDir.hasVoice()) return
+        if (!installed()) return
         stop()
         val id = current
         scope.launch {
@@ -76,7 +96,7 @@ class SherpaDesktopSpeaker(
         try {
             output.start()
             _state.value = SpeakerState.Speaking
-            tts.generateWithCallback(text, 0, rate.multiplier, OfflineTtsCallback { samples ->
+            tts.generateWithCallback(text, speakerId, rate.multiplier, OfflineTtsCallback { samples ->
                 if (id != current) {
                     0
                 } else {
@@ -109,27 +129,42 @@ class SherpaDesktopSpeaker(
 
     /** Genera el audio completo sin reproducirlo (para pruebas automáticas). */
     internal suspend fun synthesize(text: String, rate: SpeechRate): GeneratedAudio =
-        loadEngine().generate(text, 0, rate.multiplier)
+        loadEngine().generate(text, speakerId, rate.multiplier)
+
+    private val speakerId: Int get() = kokoro?.speakerId ?: 0
 
     private suspend fun loadEngine(): OfflineTts = engineLock.withLock {
         engine ?: run {
             _state.value = SpeakerState.Preparing
-            val dir = requireNotNull(voiceDir)
-            val config = OfflineTtsConfig.Builder()
-                .setModel(
-                    OfflineTtsModelConfig.Builder()
-                        .setVits(
-                            OfflineTtsVitsModelConfig.Builder()
-                                .setModel(File(dir, "model.onnx").absolutePath)
-                                .setTokens(File(dir, "tokens.txt").absolutePath)
-                                .setDataDir(File(dir, "espeak-ng-data").absolutePath)
-                                .build(),
-                        )
-                        .setNumThreads(2)
-                        .setDebug(false)
-                        .setProvider("cpu")
+            val model = OfflineTtsModelConfig.Builder().setDebug(false).setProvider("cpu")
+            val voice = kokoro
+            if (voice != null) {
+                model.setKokoro(
+                    OfflineTtsKokoroModelConfig.Builder()
+                        .setModel(File(voice.modelDir, "model.onnx").absolutePath)
+                        .setVoices(File(voice.modelDir, "voices.bin").absolutePath)
+                        .setTokens(File(voice.modelDir, "tokens.txt").absolutePath)
+                        .setDataDir(voice.espeakDir.absolutePath)
+                        .setLang("es")
                         .build(),
                 )
+                // Kokoro es más pesado: usa más núcleos (sin pasar de 4, para no trabar la PC).
+                model.setNumThreads((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4))
+            } else {
+                val dir = requireNotNull(voiceDir)
+                model.setVits(
+                    OfflineTtsVitsModelConfig.Builder()
+                        .setModel(File(dir, "model.onnx").absolutePath)
+                        .setTokens(File(dir, "tokens.txt").absolutePath)
+                        .setDataDir(File(dir, "espeak-ng-data").absolutePath)
+                        .build(),
+                )
+                model.setNumThreads(2)
+            }
+            val config = OfflineTtsConfig.Builder()
+                .setModel(model.build())
+                // Una oración a la vez: empieza a sonar en cuanto está lista la primera.
+                .setMaxNumSentences(1)
                 .build()
             OfflineTts(config).also {
                 engine = it
@@ -139,6 +174,11 @@ class SherpaDesktopSpeaker(
     }
 
     companion object {
+        /** Voces en español de Kokoro: Dora (mujer, la más clara), Alex y Santa (hombres). */
+        const val DORA = 28
+        const val ALEX = 29
+        const val SANTA = 53
+
         /** Busca la voz entre los recursos de la app (al ejecutar desde Gradle o ya instalada). */
         fun findVoiceDir(): File? {
             val candidates = listOfNotNull(

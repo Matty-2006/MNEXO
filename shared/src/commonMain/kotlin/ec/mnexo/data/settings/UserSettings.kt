@@ -34,6 +34,20 @@ data class UserSettings(
     val voiceCheckLevel: VoiceCheckLevel = VoiceCheckLevel.NORMAL,
     /** Usar la IA de este equipo (nivel 2) cuando esté disponible. Si se apaga, solo el nivel 1. */
     val useLocalAi: Boolean = true,
+    /**
+     * Consultar internet para fútbol y preguntas abiertas (ESPN y Wikipedia). Solo se envía lo que se
+     * pregunta, nunca la voz. Todo lo demás sigue funcionando sin internet.
+     */
+    val useInternet: Boolean = true,
+    /**
+     * Manos libres: mientras la app está abierta, escucha hasta oír "Oye MNEXO". Apagado de entrada:
+     * deja el micrófono abierto, así que la persona lo enciende sabiendo lo que hace.
+     */
+    val handsFree: Boolean = false,
+    /** Usar la IA en la nube (Google Gemini) para entender y responder, si hay clave e internet. */
+    val useCloudAi: Boolean = true,
+    /** Clave de la API de Gemini, creada por la persona o su familia en Google AI Studio. Vacía = sin nube. */
+    val cloudApiKey: String = "",
     val onboardingCompleted: Boolean = false,
 )
 

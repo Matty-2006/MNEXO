@@ -12,18 +12,40 @@ package ec.mnexo.understanding
 class TieredUnderstander(
     private val basic: Understander,
     private val localAi: LocalAi,
+    /** Cerebro en la nube (Gemini): el más inteligente, si hay internet, clave y la persona no lo apagó. */
+    private val cloud: GeminiBrain? = null,
+    private val cloudEnabled: () -> Boolean = { false },
+    private val assistantName: () -> String = { "MNEXO" },
+    private val nowMs: () -> Long = { 0L },
+    /** La IA del equipo (nivel 2) está encendida en Ajustes. Va al final para poder escribirla como `{ ... }`. */
     private val enabled: () -> Boolean,
 ) {
-    /** ¿La respuesta tardará (se consultará la IA)? Sirve para mostrar "Pensando…" solo cuando hace falta. */
     fun willAskLocalAi(quick: Understanding): Boolean =
         needsHelp(quick) && enabled() && localAi.status.value is LocalAiStatus.Ready
+
+    /**
+     * ¿Se consultará la nube? Si las reglas dudan, o si es una pregunta abierta (la nube la responde
+     * mejor que Wikipedia). "Para" y las órdenes claras nunca esperan a internet.
+     */
+    fun willAskCloud(quick: Understanding): Boolean =
+        (needsHelp(quick) || quick.intent == IntentType.GENERAL_QUESTION) &&
+            cloud != null && cloudEnabled() && cloud.isAvailable(nowMs())
+
+    /** ¿La respuesta tardará (se consultará alguna IA)? Sirve para mostrar "Pensando…" solo cuando hace falta. */
+    fun willThink(quick: Understanding): Boolean = willAskCloud(quick) || willAskLocalAi(quick)
 
     fun quick(text: String): Understanding = basic.understand(text)
 
     suspend fun understand(text: String): Understanding = refine(quick(text))
 
-    /** Completa la respuesta del nivel 1 con la IA, si hace falta y se puede. */
-    suspend fun refine(quick: Understanding): Understanding {
+    /**
+     * Completa la respuesta del nivel 1: primero la nube (si se puede), luego la IA del equipo,
+     * y si ninguna responde, queda lo que dijeron las reglas.
+     */
+    suspend fun refine(quick: Understanding, recent: List<RecentTurn> = emptyList()): Understanding {
+        if (willAskCloud(quick)) {
+            cloud?.interpret(quick.text, recent, assistantName(), nowMs())?.let { return it }
+        }
         if (!willAskLocalAi(quick)) return quick
         return localAi.understand(quick.text) ?: quick
     }

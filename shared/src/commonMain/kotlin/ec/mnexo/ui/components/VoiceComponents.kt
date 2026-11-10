@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import ec.mnexo.voice.NaturalVoiceState
 import ec.mnexo.voice.Phrases
 import ec.mnexo.voice.SpeakerState
 import ec.mnexo.voice.SpeechRate
@@ -29,6 +30,14 @@ class VoiceControls(
     val onPreviewRate: (SpeechRate) -> Unit,
     val onPreviewSource: (VoiceSource) -> Unit,
     val onOpenVoiceSetup: () -> Unit,
+    /** Voces que se pueden elegir en este equipo. */
+    val sources: List<VoiceSource> = VoiceSource.entries,
+    /** Voz natural (Kokoro): null si no existe en esta plataforma. */
+    val naturalVoice: NaturalVoiceState? = null,
+    val onDownloadNaturalVoice: () -> Unit = {},
+    val onCancelNaturalVoice: () -> Unit = {},
+    /** La voz natural es demasiado lenta en este equipo: en automático se usa la del equipo. */
+    val naturalTooSlow: Boolean = false,
 )
 
 /**

@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ec.mnexo.conversation.ConversationStore
@@ -27,6 +28,9 @@ import ec.mnexo.platform.SystemBackHandler
 import ec.mnexo.platform.rememberMicrophonePermission
 import ec.mnexo.presentation.AppUiState
 import ec.mnexo.presentation.AppViewModel
+import ec.mnexo.knowledge.KnowledgeService
+import ec.mnexo.understanding.CloudStatus
+import ec.mnexo.understanding.JsonPoster
 import ec.mnexo.understanding.LocalAi
 import ec.mnexo.understanding.LocalAiStatus
 import ec.mnexo.ui.components.ListenControls
@@ -36,6 +40,7 @@ import ec.mnexo.ui.onboarding.OnboardingScreen
 import ec.mnexo.ui.settings.SettingsScreen
 import ec.mnexo.ui.theme.MnexoTheme
 import ec.mnexo.ui.voiceprint.EnrollmentScreen
+import ec.mnexo.voice.NaturalVoice
 import ec.mnexo.voice.Speaker
 import ec.mnexo.voiceprint.VoiceProfileStore
 
@@ -51,8 +56,19 @@ fun App(
     voiceProfiles: VoiceProfileStore,
     conversations: ConversationStore,
     localAi: LocalAi,
+    knowledge: KnowledgeService?,
+    cloudPoster: JsonPoster?,
+    naturalVoice: NaturalVoice? = null,
+    /** Clave de Gemini incluida en el instalador (opcional). La de Ajustes tiene prioridad. */
+    bundledCloudKey: String? = null,
 ) {
-    val viewModel = viewModel { AppViewModel(settingsRepository, speaker, listener, voiceProfiles, conversations, localAi) }
+    val viewModel = viewModel {
+        AppViewModel(
+            settingsRepository, speaker, listener, voiceProfiles, conversations, localAi, knowledge, cloudPoster,
+            naturalVoice = naturalVoice,
+            bundledCloudKey = bundledCloudKey,
+        )
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val speakerState by viewModel.speakerState.collectAsStateWithLifecycle()
@@ -65,6 +81,9 @@ fun App(
     val enrollment by viewModel.enrollment.collectAsStateWithLifecycle()
     val thinking by viewModel.thinking.collectAsStateWithLifecycle()
     val localAiStatus by viewModel.localAiStatus.collectAsStateWithLifecycle()
+    val handsFreeListening by viewModel.handsFreeListening.collectAsStateWithLifecycle()
+    val cloudStatus by viewModel.cloudStatus.collectAsStateWithLifecycle()
+    val naturalVoiceState by viewModel.naturalVoiceState.collectAsStateWithLifecycle()
     val microphone = rememberMicrophonePermission()
 
     /** Pide el permiso del micrófono justo cuando hace falta, nunca antes. */
@@ -101,6 +120,11 @@ fun App(
         onPreviewRate = viewModel::previewRate,
         onPreviewSource = viewModel::previewSource,
         onOpenVoiceSetup = { viewModel.openVoiceSetup() },
+        sources = viewModel.voiceSources,
+        naturalVoice = naturalVoiceState,
+        onDownloadNaturalVoice = viewModel::downloadNaturalVoice,
+        onCancelNaturalVoice = { viewModel.cancelNaturalVoiceDownload() },
+        naturalTooSlow = viewModel.naturalVoiceTooSlow,
     )
 
     when (val current = state) {
@@ -120,6 +144,11 @@ fun App(
 
         is AppUiState.Ready -> {
             LaunchedEffect(Unit) { viewModel.greetIfNeeded() }
+            // Manos libres solo mientras la app se ve en pantalla: al salir se suelta el micrófono.
+            LifecycleResumeEffect(Unit) {
+                if (microphone.isGranted) viewModel.onAppVisible()
+                onPauseOrDispose { viewModel.onAppHidden() }
+            }
             val settings = current.settings
             MnexoTheme(textSize = settings.textSize, highContrast = settings.highContrast) {
                 val enrollmentState = enrollment
@@ -152,6 +181,11 @@ fun App(
                         localAiStatus = localAiStatus,
                         deviceDescription = viewModel.device.describe(),
                         onCheckLocalAi = viewModel::checkLocalAi,
+                        cloudStatus = cloudStatus,
+                        handsFreeListening = handsFreeListening,
+                        onHandsFreeChange = { on ->
+                            if (on) withMicrophone { viewModel.setHandsFree(true) } else viewModel.setHandsFree(false)
+                        },
                     )
                 }
             }
@@ -189,6 +223,9 @@ private fun MainScreens(
     localAiStatus: LocalAiStatus,
     deviceDescription: String,
     onCheckLocalAi: () -> Unit,
+    cloudStatus: CloudStatus,
+    handsFreeListening: Boolean,
+    onHandsFreeChange: (Boolean) -> Unit,
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
@@ -220,6 +257,7 @@ private fun MainScreens(
             localAiStatus = localAiStatus,
             deviceDescription = deviceDescription,
             onCheckLocalAi = onCheckLocalAi,
+            cloudStatus = cloudStatus,
         )
     } else {
         HomeScreen(
@@ -228,6 +266,8 @@ private fun MainScreens(
             listen = listen,
             turns = turns,
             thinking = thinking,
+            handsFreeListening = handsFreeListening,
+            onHandsFreeChange = onHandsFreeChange,
             onSendText = onSendText,
             onOpenSettings = { showSettings = true },
         )

@@ -8,6 +8,7 @@ import ec.mnexo.data.settings.UserSettings
 import ec.mnexo.sayHello
 import ec.mnexo.ui.components.BigButton
 import ec.mnexo.ui.components.BigSecondaryButton
+import ec.mnexo.ui.components.BigSwitchRow
 import ec.mnexo.ui.components.ConversationList
 import ec.mnexo.ui.components.ListenControls
 import ec.mnexo.ui.components.ListenPanel
@@ -28,6 +29,9 @@ fun HomeScreen(
     turns: List<ConversationTurn>,
     /** La IA local está pensando la respuesta (solo pasa con frases que el nivel 1 no entendió seguro). */
     thinking: Boolean,
+    /** Manos libres está escuchando ahora mismo, esperando "Oye MNEXO". */
+    handsFreeListening: Boolean,
+    onHandsFreeChange: (Boolean) -> Unit,
     onSendText: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -40,6 +44,15 @@ fun HomeScreen(
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
         )
+
+        BigSwitchRow(
+            text = "Escucharme sin tocar («Oye ${settings.assistantName}»)",
+            checked = settings.handsFree,
+            onCheckedChange = onHandsFreeChange,
+        )
+        if (handsFreeListening && !thinking && !speaking) {
+            StatusCard("Te escucho. Di «Oye ${settings.assistantName}» y lo que necesitas.")
+        }
 
         ListenPanel(listen)
         if (thinking) StatusCard("Pensando en lo que me pediste…")

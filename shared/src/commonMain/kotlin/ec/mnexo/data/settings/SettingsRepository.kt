@@ -42,6 +42,10 @@ class DataStoreSettingsRepository(
                 ownerVoiceOnly = prefs[Keys.OWNER_VOICE_ONLY] ?: true,
                 voiceCheckLevel = VoiceCheckLevel.fromStored(prefs[Keys.VOICE_CHECK_LEVEL]),
                 useLocalAi = prefs[Keys.USE_LOCAL_AI] ?: true,
+                useInternet = prefs[Keys.USE_INTERNET] ?: true,
+                handsFree = prefs[Keys.HANDS_FREE] ?: false,
+                useCloudAi = prefs[Keys.USE_CLOUD_AI] ?: true,
+                cloudApiKey = prefs[Keys.CLOUD_API_KEY].orEmpty(),
                 onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             )
         }
@@ -58,6 +62,11 @@ class DataStoreSettingsRepository(
             prefs[Keys.OWNER_VOICE_ONLY] = settings.ownerVoiceOnly
             prefs[Keys.VOICE_CHECK_LEVEL] = settings.voiceCheckLevel.name
             prefs[Keys.USE_LOCAL_AI] = settings.useLocalAi
+            prefs[Keys.USE_INTERNET] = settings.useInternet
+            prefs[Keys.HANDS_FREE] = settings.handsFree
+            prefs[Keys.USE_CLOUD_AI] = settings.useCloudAi
+            // La clave se guarda solo en la carpeta privada de la app (Android) o del usuario (Windows).
+            prefs[Keys.CLOUD_API_KEY] = settings.cloudApiKey.trim()
             prefs[Keys.ONBOARDING_COMPLETED] = settings.onboardingCompleted
         }
     }
@@ -77,6 +86,10 @@ class DataStoreSettingsRepository(
         val OWNER_VOICE_ONLY = booleanPreferencesKey("owner_voice_only")
         val VOICE_CHECK_LEVEL = stringPreferencesKey("voice_check_level")
         val USE_LOCAL_AI = booleanPreferencesKey("use_local_ai")
+        val USE_INTERNET = booleanPreferencesKey("use_internet")
+        val HANDS_FREE = booleanPreferencesKey("hands_free")
+        val USE_CLOUD_AI = booleanPreferencesKey("use_cloud_ai")
+        val CLOUD_API_KEY = stringPreferencesKey("cloud_api_key")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 }

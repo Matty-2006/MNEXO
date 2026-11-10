@@ -1,7 +1,9 @@
 package ec.mnexo.conversation
 
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.daysUntil
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -32,26 +34,37 @@ object SpanishClock {
 
     /** 15:25 → "Son las 3 y 25 de la tarde."; 13:00 → "Es la 1 en punto de la tarde." */
     fun time(now: LocalDateTime): String {
-        val hour24 = now.hour
-        val hour12 = when {
-            hour24 == 0 -> 12
-            hour24 > 12 -> hour24 - 12
-            else -> hour24
-        }
-        val minutes = when (now.minute) {
+        val verb = if (hour12(now.hour) == 1) "Es la" else "Son las"
+        return "$verb ${clockPhrase(now)}."
+    }
+
+    /** 15:30 → "a las 3 y media de la tarde"; 13:00 → "a la 1 en punto de la tarde". */
+    fun atTime(time: LocalDateTime): String {
+        val preposition = if (hour12(time.hour) == 1) "a la" else "a las"
+        return "$preposition ${clockPhrase(time)}"
+    }
+
+    private fun hour12(hour24: Int) = when {
+        hour24 == 0 -> 12
+        hour24 > 12 -> hour24 - 12
+        else -> hour24
+    }
+
+    /** "3 y 25 de la tarde" */
+    private fun clockPhrase(time: LocalDateTime): String {
+        val minutes = when (time.minute) {
             0 -> "en punto"
             15 -> "y cuarto"
             30 -> "y media"
-            else -> "y ${now.minute}"
+            else -> "y ${time.minute}"
         }
-        val period = when (hour24) {
+        val period = when (time.hour) {
             in 0..5 -> "de la madrugada"
             in 6..11 -> "de la mañana"
             in 12..18 -> "de la tarde"
             else -> "de la noche"
         }
-        val verb = if (hour12 == 1) "Es la" else "Son las"
-        return "$verb $hour12 $minutes $period."
+        return "${hour12(time.hour)} $minutes $period"
     }
 
     /** → "Hoy es sábado 24 de octubre de 2026." */
@@ -59,5 +72,21 @@ object SpanishClock {
         val weekday = weekdays.getValue(now.dayOfWeek)
         val month = months[now.month.ordinal]
         return "Hoy es $weekday ${now.day} de $month de ${now.year}."
+    }
+
+    /**
+     * Cómo diría una persona qué día fue o será algo, visto desde [today]:
+     * "hoy", "ayer", "mañana", "el sábado" (en la misma semana) o "el sábado 22 de noviembre".
+     */
+    fun relativeDay(day: LocalDate, today: LocalDate): String {
+        val diff = today.daysUntil(day)
+        val weekday = weekdays.getValue(day.dayOfWeek)
+        return when {
+            diff == 0 -> "hoy"
+            diff == -1 -> "ayer"
+            diff == 1 -> "mañana"
+            diff in -6..6 -> "el $weekday"
+            else -> "el $weekday ${day.day} de ${months[day.month.ordinal]}"
+        }
     }
 }

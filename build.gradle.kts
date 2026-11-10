@@ -154,3 +154,68 @@ tasks.register("prepareAsrForTests") {
     description = "Descarga los modelos del oído (voz a texto y quién habla) solo para las pruebas en la PC."
     dependsOn(downloadAsrModelForTests, downloadAsrTokensForTests, downloadSpeakerModelForTests)
 }
+
+// ---------------------------------------------------------------------------------------------
+// Todo incluido en el instalador (APK y MSI): la persona no tiene que descargar nada al abrir la app.
+// - Oído (160 MB): reconocimiento de voz + quién habla, en common/listen/asr-es/.
+// - Voz natural Kokoro-82M v1.0 (Apache-2.0, 354 MB), en common/voice/kokoro/.
+// ---------------------------------------------------------------------------------------------
+val bundledEar by tasks.registering(Sync::class) {
+    dependsOn("prepareAsrForTests")
+    from(asrTestDir) { include("model.int8.onnx", "tokens.txt", "speaker.onnx") }
+    into(layout.projectDirectory.dir(".voice-cache/app-resources/common/listen/asr-es"))
+}
+
+val kokoroRepo = "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b"
+val kokoroDir = layout.projectDirectory.dir(".voice-cache/app-resources/common/voice/kokoro")
+
+val downloadKokoroModel by tasks.registering(DownloadVerified::class) {
+    url = "$kokoroRepo/model.onnx"
+    sha256 = "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11"
+    destination = kokoroDir.file("model.onnx")
+}
+
+val downloadKokoroVoices by tasks.registering(DownloadVerified::class) {
+    url = "$kokoroRepo/voices.bin"
+    sha256 = "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"
+    destination = kokoroDir.file("voices.bin")
+}
+
+val downloadKokoroTokens by tasks.registering(DownloadVerified::class) {
+    url = "$kokoroRepo/tokens.txt"
+    sha256 = "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425"
+    destination = kokoroDir.file("tokens.txt")
+}
+
+val bundledNaturalVoice by tasks.registering {
+    dependsOn(downloadKokoroModel, downloadKokoroVoices, downloadKokoroTokens)
+}
+
+/**
+ * Clave de Gemini opcional, leída de local.properties (que NO se sube a Git): "gemini.api.key=...".
+ * Si existe, va dentro de la app para que no haya que escribirla. Ojo: quien tenga el APK o el MSI
+ * podría sacarla, así que solo para instalaciones propias, nunca para publicar.
+ */
+val bundledCloudConfig by tasks.registering {
+    val localProps = layout.projectDirectory.file("local.properties").asFile
+    val target = layout.projectDirectory.file(".voice-cache/app-resources/common/config/cloud.properties").asFile
+    inputs.files(localProps).optional()
+    outputs.file(target)
+    doLast {
+        val key = localProps.takeIf { it.isFile }?.readLines()
+            ?.firstOrNull { it.trim().startsWith("gemini.api.key=") }
+            ?.substringAfter("=")?.trim().orEmpty()
+        if (key.isEmpty()) {
+            target.delete()
+        } else {
+            target.parentFile.mkdirs()
+            target.writeText("gemini.api.key=$key\n")
+        }
+    }
+}
+
+tasks.register("prepareBundledModels") {
+    group = "mnexo"
+    description = "Prepara todo lo que va dentro del instalador: oído, voz natural y (opcional) clave de Gemini."
+    dependsOn(bundledEar, bundledNaturalVoice, bundledCloudConfig)
+}

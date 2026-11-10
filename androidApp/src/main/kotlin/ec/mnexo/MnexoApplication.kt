@@ -7,6 +7,9 @@ import ec.mnexo.data.settings.SETTINGS_FILE_NAME
 import ec.mnexo.data.settings.SettingsRepository
 import ec.mnexo.data.settings.createSettingsRepository
 import ec.mnexo.device.androidDeviceProfile
+import ec.mnexo.knowledge.HttpJsonFetcher
+import ec.mnexo.knowledge.KnowledgeService
+import ec.mnexo.listening.BundledModelStore
 import ec.mnexo.listening.HttpModelStore
 import ec.mnexo.listening.Listener
 import ec.mnexo.listening.OfflineListener
@@ -20,6 +23,7 @@ import ec.mnexo.voice.SherpaAndroidSpeaker
 import ec.mnexo.voice.Speaker
 import ec.mnexo.voiceprint.KeystoreVoiceProfileStore
 import ec.mnexo.voiceprint.VoiceProfileStore
+import java.util.Properties
 
 /**
  * Vive mientras la app está abierta. Aquí se crean una sola vez el almacén de preferencias
@@ -31,15 +35,24 @@ class MnexoApplication : Application() {
         createSettingsRepository(filesDir.resolve(SETTINGS_FILE_NAME).absolutePath)
     }
 
-    /** Voz del celular si tiene español; si no, la voz propia de MNEXO. */
+    /** Voz natural de MNEXO (viene en el APK); si no, la del celular con español; si no, la básica. */
     val speaker: Speaker by lazy {
-        FallbackSpeaker(system = AndroidSpeaker(this), own = SherpaAndroidSpeaker(this))
+        FallbackSpeaker(
+            system = AndroidSpeaker(this),
+            own = SherpaAndroidSpeaker(this),
+            natural = if (SherpaAndroidSpeaker.hasNaturalVoice(this)) SherpaAndroidSpeaker(this, natural = true) else null,
+        )
     }
 
-    /** Oído de MNEXO: el modelo se descarga una vez a la carpeta privada de la app. */
+    /** Oído de MNEXO: viene dentro del APK. Si un APK viejo no lo trae, se descarga una vez. */
     val listener: Listener by lazy {
+        val bundled = assets.list(BUNDLED_EAR).orEmpty().contains("model.int8.onnx")
         OfflineListener(
-            store = HttpModelStore(filesDir.resolve("models/${SpeechModels.EAR_DIR_NAME}"), SpeechModels.EAR_FILES),
+            store = if (bundled) {
+                BundledModelStore(BundledModelStore.ASSET_PREFIX + BUNDLED_EAR)
+            } else {
+                HttpModelStore(filesDir.resolve("models/${SpeechModels.EAR_DIR_NAME}"), SpeechModels.EAR_FILES)
+            },
             engine = SherpaAndroidListenEngine(this),
         )
     }
@@ -50,6 +63,22 @@ class MnexoApplication : Application() {
     /** Historial de conversación en la base de datos local (Room / SQLite). */
     val conversations: ConversationStore by lazy { createConversationStore(this) }
 
-    /** Comprensión: por ahora el celular usa el nivel 1 (catálogo de frases, sin internet). */
+    /** IA del equipo: el celular no tiene Ollama, así que la inteligencia viene de la nube (Gemini). */
     val localAi: LocalAi by lazy { BasicOnlyAi(androidDeviceProfile(this)) }
+
+    /** Preguntas reales con internet (fútbol en ESPN, preguntas en Wikipedia). */
+    val knowledge: KnowledgeService by lazy { KnowledgeService(HttpJsonFetcher(), localAi) }
+
+    /** Clave de Gemini incluida al compilar (desde local.properties), si la hay. */
+    val bundledCloudKey: String? by lazy {
+        runCatching {
+            assets.open("config/cloud.properties").use { stream ->
+                Properties().apply { load(stream) }.getProperty("gemini.api.key")?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
+    }
+
+    private companion object {
+        const val BUNDLED_EAR = "listen/asr-es"
+    }
 }

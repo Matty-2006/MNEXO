@@ -46,7 +46,8 @@ tasks.named("compileKotlin") {
     dependsOn(":downloadSherpaJvm", ":downloadSherpaWindows")
 }
 tasks.matching { it.name == "prepareAppResources" }.configureEach {
-    dependsOn(":extractVoiceModel", ":prepareVad")
+    // Todo va dentro del instalador: voz básica, voz natural, oído y (opcional) clave de Gemini.
+    dependsOn(":extractVoiceModel", ":prepareVad", ":prepareBundledModels")
 }
 tasks.withType<Test>().configureEach {
     dependsOn(":extractVoiceModel", ":prepareVad", ":prepareAsrForTests")

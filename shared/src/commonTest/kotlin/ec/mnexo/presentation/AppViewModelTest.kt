@@ -22,6 +22,17 @@ import ec.mnexo.understanding.IntentType
 import ec.mnexo.understanding.LocalAi
 import ec.mnexo.understanding.Understanding
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import ec.mnexo.understanding.CloudStatus
+import ec.mnexo.understanding.HttpReply
+import ec.mnexo.understanding.JsonPoster
+import ec.mnexo.listening.WakeResult
+import ec.mnexo.knowledge.EspnFixtures
+import ec.mnexo.knowledge.JsonFetcher
+import ec.mnexo.knowledge.KnowledgeService
+import kotlinx.datetime.TimeZone
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 import kotlin.test.assertFalse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -105,7 +116,7 @@ private class FakeProfileStore(var profile: FloatArray? = null) : VoiceProfileSt
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalTime::class)
 class AppViewModelTest {
 
     private val ready = UserSettings(userName = "Rosa", onboardingCompleted = true, speechRate = SpeechRate.NORMAL)
@@ -438,5 +449,134 @@ class AppViewModelTest {
         AppViewModel(FakeSettingsRepository(ready.copy(useLocalAi = false)), FakeSpeaker(), FakeListener(), FakeProfileStore(), FakeConversations(), ai)
 
         assertEquals(1, checks)
+    }
+
+    // ---- Preguntas reales (internet) ----
+
+    @Test
+    fun unaPreguntaDeFutbolMuestraPensandoYLuegoDiceElResultado() = runTest {
+        val speaker = FakeSpeaker()
+        val conversations = FakeConversations()
+        val page = CompletableDeferred<String>()
+        val web = JsonFetcher { raw ->
+            val url = raw.replace(Regex("[?&]lang=es&region=ec"), "")
+            when {
+                url.endsWith("ecu.1/teams") -> EspnFixtures.teams(Triple("2668", "Emelec", "Emelec"))
+                url.endsWith("teams/2668/schedule") -> page.await()
+                "/teams" in url && "/schedule" !in url -> EspnFixtures.teams()
+                else -> EspnFixtures.events()
+            }
+        }
+        val knowledge = KnowledgeService(web, FakeLocalAi(ready = false), { Instant.parse("2026-11-10T00:00:00Z") }, TimeZone.of("America/Guayaquil"))
+        val viewModel = AppViewModel(FakeSettingsRepository(ready), speaker, FakeListener(), FakeProfileStore(), conversations, knowledge = knowledge)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.sendTypedText("¿cómo quedó Emelec?")
+        assertTrue(viewModel.thinking.value, "Se muestra «Pensando…» mientras busca")
+
+        page.complete(
+            EspnFixtures.events(
+                EspnFixtures.event("9", "2026-11-08T21:30Z", "post", "2668" to "Emelec", "1" to "Aucas", 2, 0, scoreAsObject = true),
+            ),
+        )
+
+        assertFalse(viewModel.thinking.value)
+        assertEquals("Ayer, Emelec le ganó 2 a 0 a Aucas.", speaker.spoken.last().first)
+        assertEquals("Ayer, Emelec le ganó 2 a 0 a Aucas.", conversations.turns.value.last().text)
+    }
+
+    // ---- Manos libres ("Oye MNEXO") ----
+
+    /** Oído que devuelve los llamados indicados, uno por vez, y luego se queda escuchando en silencio. */
+    private class HandsFreeListener(vararg calls: WakeResult, val onCall: () -> Unit = {}) : Listener by FakeListener() {
+        private val pending = ArrayDeque(calls.toList())
+        var waits = 0
+        override suspend fun waitForCall(assistantName: String, voiceCheck: VoiceCheck?): WakeResult {
+            waits++
+            onCall()
+            return pending.removeFirstOrNull() ?: awaitCancellation()
+        }
+    }
+
+    @Test
+    fun conManosLibresUnaOrdenDichaConElNombreSeAtiende() = runTest {
+        val repository = FakeSettingsRepository(ready)
+        val speaker = FakeSpeaker()
+        val listener = HandsFreeListener(WakeResult.Ignored, WakeResult.Command("pon las letras más grandes"))
+        val viewModel = AppViewModel(repository, speaker, listener, FakeProfileStore(), FakeConversations())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.setHandsFree(true)
+
+        assertTrue(repository.settings.value.handsFree, "Se guardó la preferencia")
+        assertEquals(TextSize.MUY_GRANDE, repository.settings.value.textSize, "Se atendió la orden")
+        assertEquals("Listo, puse las letras más grandes.", speaker.spoken.last().first)
+        assertTrue(viewModel.handsFreeListening.value, "Sigue escuchando el próximo llamado")
+    }
+
+    @Test
+    fun loQueOyeMientrasElAsistenteHablaSeDescarta() = runTest {
+        val repository = FakeSettingsRepository(ready)
+        val speaker = FakeSpeaker()
+        lateinit var viewModel: AppViewModel
+        // Mientras "escucha", el asistente dice algo: lo oído podría ser su propia voz.
+        val listener = HandsFreeListener(WakeResult.Command("pon las letras más grandes"), onCall = {
+            if (speaker.spoken.size < 3) viewModel.speakGreeting()
+        })
+        viewModel = AppViewModel(repository, speaker, listener, FakeProfileStore(), FakeConversations())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.setHandsFree(true)
+
+        assertEquals(TextSize.GRANDE, repository.settings.value.textSize, "No obedeció a su propia voz")
+    }
+
+    @Test
+    fun alSalirDeLaAppDejaDeEscucharYAlVolverSigue() = runTest {
+        val listener = HandsFreeListener()
+        val viewModel = AppViewModel(FakeSettingsRepository(ready.copy(handsFree = true)), FakeSpeaker(), listener, FakeProfileStore(), FakeConversations())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.onAppVisible()
+        assertTrue(viewModel.handsFreeListening.value)
+
+        viewModel.onAppHidden()
+        assertFalse(viewModel.handsFreeListening.value, "Suelta el micrófono en segundo plano")
+
+        viewModel.onAppVisible()
+        assertTrue(viewModel.handsFreeListening.value)
+        assertEquals(2, listener.waits)
+    }
+
+    @Test
+    fun conIaEnLaNubeLaAppAbreYUsaLaClaveIncluida() = runTest {
+        val google = JsonPoster { _, headers, _ ->
+            assertEquals("clave-incluida", headers["x-goog-api-key"])
+            HttpReply(200, """{"candidates":[{"content":{"parts":[{"text":"{\"intencion\":\"CHAT\",\"respuesta\":\"Aquí estoy contigo.\"}"}]}}]}""")
+        }
+        val speaker = FakeSpeaker()
+        val viewModel = AppViewModel(
+            FakeSettingsRepository(ready), speaker, FakeListener(), FakeProfileStore(), FakeConversations(),
+            cloudPoster = google, bundledCloudKey = "clave-incluida",
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        assertEquals(CloudStatus.Ready, viewModel.cloudStatus.value)
+        viewModel.sendTypedText("me siento solita hoy")
+
+        assertEquals("Aquí estoy contigo.", speaker.spoken.last().first)
+    }
+
+    @Test
+    fun apagarManosLibresSueltaElMicrofono() = runTest {
+        val repository = FakeSettingsRepository(ready.copy(handsFree = true))
+        val viewModel = AppViewModel(repository, FakeSpeaker(), HandsFreeListener(), FakeProfileStore(), FakeConversations())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        viewModel.onAppVisible()
+
+        viewModel.setHandsFree(false)
+
+        assertFalse(viewModel.handsFreeListening.value)
+        assertFalse(repository.settings.value.handsFree)
     }
 }

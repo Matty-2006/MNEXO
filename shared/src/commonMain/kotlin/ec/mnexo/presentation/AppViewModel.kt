@@ -19,6 +19,10 @@ import ec.mnexo.conversation.TurnRole
 import ec.mnexo.conversation.currentEpochMillis
 import ec.mnexo.data.settings.DEFAULT_ASSISTANT_NAME
 import ec.mnexo.listening.VoiceSampleResult
+import ec.mnexo.listening.WakeResult
+import kotlinx.coroutines.withTimeoutOrNull
+import ec.mnexo.knowledge.KnowledgeService
+import ec.mnexo.knowledge.Question
 import ec.mnexo.device.DevicePlatform
 import ec.mnexo.device.DeviceProfile
 import ec.mnexo.understanding.BasicOnlyAi
@@ -26,6 +30,10 @@ import ec.mnexo.understanding.LocalAi
 import ec.mnexo.understanding.LocalAiStatus
 import ec.mnexo.understanding.RuleBasedUnderstander
 import ec.mnexo.understanding.TieredUnderstander
+import ec.mnexo.understanding.CloudStatus
+import ec.mnexo.understanding.GeminiBrain
+import ec.mnexo.understanding.JsonPoster
+import ec.mnexo.understanding.RecentTurn
 import ec.mnexo.understanding.Understanding
 import kotlinx.coroutines.flow.first
 import ec.mnexo.voiceprint.VoiceCheck
@@ -33,6 +41,9 @@ import ec.mnexo.voiceprint.VoicePrints
 import ec.mnexo.voiceprint.VoiceProfileStore
 import kotlinx.coroutines.Job
 import ec.mnexo.voice.Phrases
+import ec.mnexo.voice.NaturalVoice
+import ec.mnexo.voice.FallbackSpeaker
+import ec.mnexo.voice.NaturalVoiceState
 import ec.mnexo.voice.SpeakerState
 import ec.mnexo.voice.Speaker
 import ec.mnexo.voice.SpeechRate
@@ -80,6 +91,14 @@ class AppViewModel(
     private val conversations: ConversationStore,
     /** IA local (nivel 2). Por defecto, solo el nivel 1. */
     private val localAi: LocalAi = BasicOnlyAi(DeviceProfile(totalRamMb = 0, cpuCores = 1, platform = DevicePlatform.ANDROID)),
+    /** Preguntas reales con internet (fútbol, Wikipedia). null = no disponible. */
+    private val knowledge: KnowledgeService? = null,
+    /** Conexión para la IA en la nube (Gemini). null = sin nube (pruebas, o plataforma sin red). */
+    cloudPoster: JsonPoster? = null,
+    /** Voz natural (Kokoro) para descargar desde Ajustes; null donde no existe. */
+    private val naturalVoice: NaturalVoice? = null,
+    /** Clave de Gemini incluida en el instalador; se usa si en Ajustes no se escribió otra. */
+    private val bundledCloudKey: String? = null,
     time: TimeProvider = SystemTime,
 ) : ViewModel() {
 
@@ -88,7 +107,30 @@ class AppViewModel(
     private val engine = ConversationEngine(understander = rules, time = time)
 
     /** Nivel 1 al instante; nivel 2 (IA local) solo si el nivel 1 duda y la IA está lista y encendida. */
-    private val understander = TieredUnderstander(rules, localAi) { currentSettings()?.useLocalAi == true }
+    /** Cerebro en la nube: la clave la escribe la persona en Ajustes. */
+    private val cloud: GeminiBrain? = cloudPoster?.let { poster ->
+        GeminiBrain(poster, apiKey = { currentSettings()?.cloudApiKey?.ifBlank { null } ?: bundledCloudKey }, time = time)
+    }
+
+    /** Nube (si se puede) → IA del equipo → reglas. Las órdenes claras y "para" no esperan a ninguna IA. */
+    private val understander = TieredUnderstander(
+        basic = rules,
+        localAi = localAi,
+        enabled = { currentSettings()?.useLocalAi == true },
+        cloud = cloud,
+        cloudEnabled = { currentSettings()?.let { it.useInternet && it.useCloudAi } == true },
+        assistantName = { currentSettings()?.assistantName ?: DEFAULT_ASSISTANT_NAME },
+        nowMs = ::currentEpochMillis,
+    )
+
+    /** El instalador ya trae una clave de Gemini (no hace falta escribirla). */
+    val hasBundledCloudKey: Boolean get() = !bundledCloudKey.isNullOrBlank()
+
+    /** Estado de la IA en la nube, para Ajustes. */
+    val cloudStatus: StateFlow<CloudStatus> = cloud?.status ?: MutableStateFlow(CloudStatus.NoKey)
+
+    /** Últimos turnos, para que la IA en la nube entienda "¿y el Emelec?" (solo en memoria). */
+    private val recentForCloud = ArrayDeque<RecentTurn>()
 
     /** Lo que el asistente recuerda de esta conversación (por ejemplo, el último ajuste para "un poco más"). */
     private var conversationContext = ConversationContext()
@@ -118,15 +160,22 @@ class AppViewModel(
         // Si se vuelve a encender la IA, se comprueba otra vez (pudo instalarse mientras estaba apagada).
         if (settings.useLocalAi && currentSettings()?.useLocalAi == false) checkLocalAi()
         save(settings)
+        // La clave pudo cambiar: se vuelve a calcular el estado de la nube cuando se guarde.
+        viewModelScope.launch {
+            repository.settings.first { it.cloudApiKey == settings.cloudApiKey.trim() }
+            cloud?.refreshKeyStatus()
+        }
     }
 
     fun deleteAllData() {
+        pauseHandsFree()
         cancelThinking()
         stopListening()
         speaker.stop()
         _lastSpoken.value = null
         _pendingUnknown.value = null
         conversationContext = ConversationContext()
+        recentForCloud.clear()
         viewModelScope.launch {
             try {
                 deleteVoiceProfileNow()
@@ -184,6 +233,27 @@ class AppViewModel(
 
     fun stopSpeaking() = speaker.stop()
 
+    /** Voces que se pueden elegir en este equipo. */
+    val voiceSources: List<VoiceSource> get() = speaker.availableSources
+
+    /** La voz natural resultó lenta en este equipo (se explica en Ajustes). */
+    val naturalVoiceTooSlow: Boolean get() = (speaker as? FallbackSpeaker)?.naturalIsTooSlow == true
+
+    val naturalVoiceState: StateFlow<NaturalVoiceState?> = naturalVoice?.state ?: MutableStateFlow(null)
+
+    fun downloadNaturalVoice() {
+        naturalVoice?.download()
+        // Al terminar, se presenta con su voz nueva.
+        viewModelScope.launch {
+            naturalVoiceState.first { it == NaturalVoiceState.Ready || it is NaturalVoiceState.Failed }
+            if (naturalVoiceState.value == NaturalVoiceState.Ready) {
+                currentSettings()?.let { say(Phrases.sourceSample(VoiceSource.NATURAL), it.speechRate, VoiceSource.NATURAL) }
+            }
+        }
+    }
+
+    fun cancelNaturalVoiceDownload() = naturalVoice?.cancelDownload()
+
     // ---- Oído ----
 
     val listenerState: StateFlow<ListenerState> = listener.state
@@ -200,24 +270,130 @@ class AppViewModel(
     fun startListening() {
         if (listenJob?.isActive == true) return
         val settings = currentSettings() ?: return
+        // El micrófono es uno solo: el modo manos libres lo suelta mientras tanto.
+        val handsFree = handsFreeJob
+        pauseHandsFree()
         // Se calla antes de escuchar, para no oírse a sí mismo; lo que estaba pensando ya no importa.
         cancelThinking()
         speaker.stop()
         _pendingUnknown.value = null
-        val voiceCheck = voiceProfile?.takeIf { settings.ownerVoiceOnly }
-            ?.let { VoiceCheck(it, settings.voiceCheckLevel.threshold) }
         listenJob = viewModelScope.launch {
-            when (val result = listener.listen(voiceCheck)) {
-                is ListenResult.Heard -> handleUserText(result.text)
-                is ListenResult.UnknownSpeaker -> {
-                    // No se repite en voz alta lo que dijo otra persona (privacidad); se pregunta si es el dueño.
-                    _pendingUnknown.value = result.text
-                    say(Phrases.UNKNOWN_SPEAKER, settings.speechRate)
-                }
-                ListenResult.NothingHeard -> say(Phrases.NOTHING_HEARD, settings.speechRate)
-                is ListenResult.Failed -> say(Phrases.listenProblemMessage(result.problem), settings.speechRate)
+            try {
+                handsFree?.join() // espera a que el micrófono quede libre
+                handleListenResult(listener.listen(voiceCheckFor(settings)), settings)
+            } finally {
+                // Esta escucha ya terminó: se libera el turno para que manos libres pueda volver.
+                if (listenJob === coroutineContext[Job]) listenJob = null
+                resumeHandsFree()
             }
         }
+    }
+
+    private fun handleListenResult(result: ListenResult, settings: UserSettings) {
+        when (result) {
+            is ListenResult.Heard -> handleUserText(result.text)
+            is ListenResult.UnknownSpeaker -> {
+                // No se repite en voz alta lo que dijo otra persona (privacidad); se pregunta si es el dueño.
+                _pendingUnknown.value = result.text
+                say(Phrases.UNKNOWN_SPEAKER, settings.speechRate)
+            }
+            ListenResult.NothingHeard -> say(Phrases.NOTHING_HEARD, settings.speechRate)
+            is ListenResult.Failed -> say(Phrases.listenProblemMessage(result.problem), settings.speechRate)
+        }
+    }
+
+    /** Si hay huella registrada y la persona lo pidió, solo se acepta la voz del dueño. */
+    private fun voiceCheckFor(settings: UserSettings): VoiceCheck? =
+        voiceProfile?.takeIf { settings.ownerVoiceOnly }?.let { VoiceCheck(it, settings.voiceCheckLevel.threshold) }
+
+    // ---- Manos libres: "Oye MNEXO" ----
+
+    private var handsFreeJob: Job? = null
+    private var appVisible = true
+
+    /** Cuántas frases ha dicho el asistente: si cambia mientras escucha, lo oído pudo ser su propia voz. */
+    private var spokenCount = 0
+
+    private val _handsFreeListening = MutableStateFlow(false)
+
+    /** El modo manos libres está escuchando ahora (se muestra "Di «Oye MNEXO»..."). */
+    val handsFreeListening: StateFlow<Boolean> = _handsFreeListening.asStateFlow()
+
+    /** La persona enciende o apaga "Escucharme sin tocar". */
+    fun setHandsFree(enabled: Boolean) {
+        val settings = currentSettings() ?: return
+        save(settings.copy(handsFree = enabled))
+        if (enabled) {
+            say("Listo. Cuando me necesites, di «Oye ${settings.assistantName}» y lo que quieras.", settings.speechRate)
+            if (appVisible && _enrollment.value == null && listenJob?.isActive != true) startHandsFree()
+        } else {
+            pauseHandsFree()
+            say("Listo. Ya no te escucho hasta que toques el botón.", settings.speechRate)
+        }
+    }
+
+    /** La app se ve en pantalla: si manos libres está encendido, empieza a escuchar. */
+    fun onAppVisible() {
+        appVisible = true
+        resumeHandsFree()
+    }
+
+    /** La app pasó a segundo plano: se suelta el micrófono (privacidad y batería). */
+    fun onAppHidden() {
+        appVisible = false
+        pauseHandsFree()
+    }
+
+    private fun resumeHandsFree() {
+        val settings = currentSettings() ?: return
+        if (settings.handsFree && appVisible && _enrollment.value == null && listenJob?.isActive != true) startHandsFree()
+    }
+
+    private fun startHandsFree() {
+        if (handsFreeJob?.isActive == true) return
+        val job = viewModelScope.launch { handsFreeLoop() }
+        handsFreeJob = job
+        _handsFreeListening.value = true
+        job.invokeOnCompletion { if (handsFreeJob === job || handsFreeJob == null) _handsFreeListening.value = false }
+    }
+
+    private fun pauseHandsFree() {
+        handsFreeJob?.cancel()
+        handsFreeJob = null
+        _handsFreeListening.value = false
+    }
+
+    private suspend fun handsFreeLoop() {
+        while (true) {
+            // No escucha mientras habla (se oiría a sí mismo) ni mientras piensa una respuesta.
+            speaker.state.first { it != SpeakerState.Speaking }
+            _thinking.first { !it }
+            val settings = currentSettings() ?: return
+            val spokenBefore = spokenCount
+            val result = listener.waitForCall(settings.assistantName, voiceCheckFor(settings))
+            // Si el asistente habló mientras se escuchaba, lo oído puede ser su propia voz: se descarta.
+            if (spokenCount != spokenBefore || speaker.state.value == SpeakerState.Speaking) continue
+            when (result) {
+                is WakeResult.Command -> handleUserText(result.text)
+                WakeResult.Called -> {
+                    say("¿Sí? Dime.", settings.speechRate)
+                    awaitSpeechEnd()
+                    handleListenResult(listener.listen(voiceCheckFor(settings)), settings)
+                }
+                WakeResult.Ignored, WakeResult.Silence -> Unit
+                is WakeResult.Failed -> {
+                    // Sin micrófono o sin permiso: se avisa una vez y se deja de intentar.
+                    say(Phrases.listenProblemMessage(result.problem), settings.speechRate)
+                    return
+                }
+            }
+        }
+    }
+
+    /** Espera a que termine de decir la última frase (si llega a empezar en 3 s). */
+    private suspend fun awaitSpeechEnd() {
+        withTimeoutOrNull(3_000) { speaker.state.first { it == SpeakerState.Speaking } }
+        speaker.state.first { it != SpeakerState.Speaking }
     }
 
     // ---- Conversación ----
@@ -279,14 +455,15 @@ class AppViewModel(
     private fun handleUserText(text: String) {
         if (currentSettings() == null) return
         val quick = understander.quick(text)
-        if (!understander.willAskLocalAi(quick)) {
+        if (!understander.willThink(quick)) {
             respondTo(quick)
             return
         }
         cancelThinking()
         _thinking.value = true
         val job = viewModelScope.launch {
-            val understanding = understander.refine(quick)
+            // El contexto se toma antes de agregar esta frase (la frase va aparte).
+            val understanding = understander.refine(quick, recentForCloud.toList())
             _thinking.value = false
             respondTo(understanding)
         }
@@ -313,16 +490,43 @@ class AppViewModel(
             AppAction.RepeatSlower -> repeatSlower()
             AppAction.OpenSettings -> _settingsRequested.value = true
             is AppAction.UpdateSettings -> save(action.settings)
+            is AppAction.LookUp -> lookUp(action.question)
         }
         outcome.reply?.let { reply ->
             // Si cambió la velocidad, la respuesta ya se dice a la velocidad nueva.
             say(reply, effectiveSettings.speechRate)
         }
-        val assistantText = outcome.reply ?: _lastSpoken.value.takeIf { outcome.action != AppAction.StopSpeaking }
+        val assistantText = when {
+            outcome.reply != null -> outcome.reply
+            // La respuesta de una búsqueda llega después y se guarda entonces.
+            outcome.action is AppAction.LookUp || outcome.action == AppAction.StopSpeaking -> null
+            else -> _lastSpoken.value
+        }
         assistantText?.let { remember(ConversationTurn(TurnRole.ASISTENTE, it, timestampMs = currentEpochMillis())) }
     }
 
+    /** Busca la respuesta en internet mientras muestra "Pensando…", y luego la dice. */
+    private fun lookUp(question: Question) {
+        val service = knowledge
+        if (service == null) {
+            currentSettings()?.let { say(KnowledgeService.NO_CONNECTION, it.speechRate) }
+            return
+        }
+        _thinking.value = true
+        val job = viewModelScope.launch {
+            val answer = service.answer(question)
+            _thinking.value = false
+            currentSettings()?.let { say(answer, it.speechRate) }
+            remember(ConversationTurn(TurnRole.ASISTENTE, answer, timestampMs = currentEpochMillis()))
+        }
+        // No se cancela el trabajo anterior: puede ser justo el que llamó aquí (comprensión con IA).
+        thinkJob = job
+        job.invokeOnCompletion { if (thinkJob === job) _thinking.value = false }
+    }
+
     private fun remember(turn: ConversationTurn) {
+        recentForCloud.addLast(RecentTurn(fromPerson = turn.role == TurnRole.PERSONA, text = turn.text))
+        while (recentForCloud.size > 4) recentForCloud.removeFirst()
         viewModelScope.launch {
             try {
                 conversations.add(turn)
@@ -352,7 +556,13 @@ class AppViewModel(
         }
         // Al abrir: busca la IA local en segundo plano. Mientras tanto se entiende con el nivel 1.
         viewModelScope.launch {
-            if (repository.settings.first().useLocalAi) checkLocalAi()
+            val settings = repository.settings.first()
+            if (settings.useLocalAi) checkLocalAi()
+        }
+        // Estado de la nube cuando ya se leyeron los ajustes (la clave puede estar ahí o en el instalador).
+        viewModelScope.launch {
+            uiState.first { it !is AppUiState.Loading }
+            cloud?.refreshKeyStatus()
         }
     }
 
@@ -376,9 +586,11 @@ class AppViewModel(
     private val enrollmentSamples = mutableListOf<FloatArray>()
 
     fun startEnrollment() {
-        stopListening()
+        // Primero se marca el registro: así el modo manos libres no vuelve a tomar el micrófono.
         enrollmentSamples.clear()
         _enrollment.value = EnrollmentUi()
+        pauseHandsFree()
+        stopListening()
     }
 
     /** Lee en voz alta la frase que toca, para quien prefiere repetirla en lugar de leerla. */
@@ -434,6 +646,7 @@ class AppViewModel(
         stopListening()
         enrollmentSamples.clear()
         _enrollment.value = null
+        resumeHandsFree()
     }
 
     fun deleteVoiceProfile() {
@@ -460,6 +673,7 @@ class AppViewModel(
     fun openVoiceSetup(): Boolean = speaker.openVoiceSetup()
 
     override fun onCleared() {
+        handsFreeJob?.cancel()
         thinkJob?.cancel()
         listenJob?.cancel()
         speaker.stop()
@@ -467,6 +681,7 @@ class AppViewModel(
 
     /** Todo lo que dice el asistente pasa por aquí: aplica la voz elegida y recuerda la frase. */
     private fun say(text: String, rate: SpeechRate, source: VoiceSource? = null) {
+        spokenCount++
         _lastSpoken.value = text
         (source ?: currentSettings()?.voiceSource)?.let(speaker::setPreferredSource)
         speaker.speak(text, rate)

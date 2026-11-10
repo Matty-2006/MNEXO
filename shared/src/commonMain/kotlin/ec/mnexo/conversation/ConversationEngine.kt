@@ -2,6 +2,8 @@ package ec.mnexo.conversation
 
 import ec.mnexo.data.settings.TextSize
 import ec.mnexo.data.settings.UserSettings
+import ec.mnexo.knowledge.KnowledgeService
+import ec.mnexo.knowledge.Question
 import ec.mnexo.understanding.IntentType
 import ec.mnexo.understanding.Understander
 import ec.mnexo.understanding.Understanding
@@ -18,6 +20,9 @@ sealed interface AppAction {
 
     /** Guardar un cambio de preferencias (letra, contraste, velocidad). */
     data class UpdateSettings(val settings: UserSettings) : AppAction
+
+    /** Averiguar algo en internet (fútbol, Wikipedia) y decir la respuesta. Solo lee: no cambia nada. */
+    data class LookUp(val question: Question) : AppAction
 }
 
 /**
@@ -58,6 +63,10 @@ class ConversationEngine(
 
     private fun outcomeFor(intent: IntentType, understanding: Understanding, settings: UserSettings): Outcome {
         fun say(reply: String?, action: AppAction = AppAction.None) = Outcome(understanding, reply, action)
+
+        /** La respuesta llega después (hay que buscarla); si internet está apagado, se dice cómo encenderlo. */
+        fun lookUp(settings: UserSettings, question: Question) =
+            if (settings.useInternet) say(null, AppAction.LookUp(question)) else say(KnowledgeService.INTERNET_OFF)
         fun save(changed: UserSettings, reply: String) = say(reply, AppAction.UpdateSettings(changed))
 
         /** Respuesta honesta para lo que todavía no sabe hacer: nunca finge haberlo hecho. */
@@ -123,6 +132,16 @@ class ConversationEngine(
             IntentType.WHO_ARE_YOU -> say("Me llamo ${settings.assistantName}. Soy tu asistente y estoy aquí para ayudarte.")
             IntentType.HELP -> say(HELP_TEXT)
 
+            IntentType.SPORTS_RESULT -> lookUp(settings, Question.Sports(understanding.text, understanding.slots["equipo"]))
+            // Si la IA en la nube ya trajo la respuesta, se dice; si no, se busca en Wikipedia.
+            IntentType.GENERAL_QUESTION -> understanding.slots["respuesta"]?.let { say(it) }
+                ?: lookUp(settings, Question.General(understanding.text, understanding.slots["tema"]))
+
+            IntentType.CHAT -> say(
+                understanding.slots["respuesta"]
+                    ?: "Aquí estoy contigo. Puedes preguntarme lo que quieras, o pedirme cómo quedó tu equipo.",
+            )
+
             IntentType.GREETING -> {
                 val name = settings.userName.takeIf { it.isNotBlank() }?.let { ", $it" }.orEmpty()
                 say("¡Hola$name! ¿En qué te ayudo?")
@@ -152,8 +171,9 @@ class ConversationEngine(
             IntentType.TEXT_BIGGER, IntentType.TEXT_SMALLER, IntentType.REPEAT_SLOWER, IntentType.SPEAK_FASTER,
         )
 
-        const val HELP_TEXT = "Por ahora puedo: repetir lo que dije, hablar más despacio o más rápido, " +
-            "poner las letras más grandes o más pequeñas, activar el alto contraste, y decirte la hora y la fecha. " +
+        const val HELP_TEXT = "Puedo decirte cómo quedó un partido de fútbol, por ejemplo: «¿cómo quedó Barcelona?», " +
+            "y responder preguntas como «¿quién fue Eloy Alfaro?». También puedo repetir lo que dije, hablar más " +
+            "despacio o más rápido, poner las letras más grandes, activar el alto contraste, y decirte la hora y la fecha. " +
             "Pronto podré crear cartas, hacer llamadas y más."
     }
 }

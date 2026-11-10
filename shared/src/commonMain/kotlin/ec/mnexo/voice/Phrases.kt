@@ -14,6 +14,7 @@ object Phrases {
 
     fun sourceSample(source: VoiceSource): String = when (source) {
         VoiceSource.AUTOMATICA -> "Usaré la mejor voz disponible en este equipo."
+        VoiceSource.NATURAL -> "Esta es mi voz natural. Suena como una persona y funciona sin internet."
         VoiceSource.EQUIPO -> "Esta es la voz de este equipo."
         VoiceSource.MNEXO -> "Esta es mi voz propia. Funciona en cualquier equipo, sin internet."
     }

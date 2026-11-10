@@ -70,9 +70,7 @@ kotlin {
             implementation(libs.androidx.sqlite.bundled)
             // Fecha y hora local ("¿qué hora es?")
             implementation(libs.kotlinx.datetime)
-        }
-        jvmMain.dependencies {
-            // Leer y escribir JSON para hablar con la IA local (Ollama). Solo la biblioteca, sin plugin.
+            // JSON (IA local, resultados de fútbol, Wikipedia). Solo la biblioteca, sin plugin.
             implementation(libs.kotlinx.serialization.json)
         }
         commonTest.dependencies {

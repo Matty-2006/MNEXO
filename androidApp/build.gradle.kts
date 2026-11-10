@@ -74,5 +74,6 @@ android {
 }
 
 tasks.named("preBuild") {
-    dependsOn(":downloadSherpaAndroid", ":extractVoiceModel", ":prepareVad")
+    // Todo va dentro del APK: voz básica, voz natural, oído y (opcional) clave de Gemini.
+    dependsOn(":downloadSherpaAndroid", ":extractVoiceModel", ":prepareVad", ":prepareBundledModels")
 }

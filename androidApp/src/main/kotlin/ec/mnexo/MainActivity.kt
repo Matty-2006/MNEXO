@@ -1,6 +1,7 @@
 package ec.mnexo
 
 import android.os.Bundle
+import ec.mnexo.understanding.HttpJsonPoster
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +21,9 @@ class MainActivity : ComponentActivity() {
                 voiceProfiles = mnexo.voiceProfiles,
                 conversations = mnexo.conversations,
                 localAi = mnexo.localAi,
+                knowledge = mnexo.knowledge,
+                cloudPoster = HttpJsonPoster(),
+                bundledCloudKey = mnexo.bundledCloudKey,
             )
         }
     }

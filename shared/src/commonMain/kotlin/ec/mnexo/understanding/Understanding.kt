@@ -22,6 +22,13 @@ enum class IntentType(val available: Boolean = true) {
     WHO_ARE_YOU,
     HELP,
 
+    // Preguntas reales (necesitan internet; se puede apagar en Ajustes)
+    SPORTS_RESULT,
+    GENERAL_QUESTION,
+
+    /** Conversación y compañía ("me siento sola", "cuéntame un chiste"). Responde la IA en la nube. */
+    CHAT,
+
     // Cortesía y respuestas
     GREETING,
     THANKS,
@@ -40,7 +47,7 @@ enum class IntentType(val available: Boolean = true) {
 }
 
 /** Quién entendió la frase: sirve para el historial y, más adelante, para medir la precisión de cada nivel. */
-enum class UnderstandingSource { RULES, LOCAL_AI }
+enum class UnderstandingSource { RULES, LOCAL_AI, CLOUD_AI }
 
 /**
  * Resultado de entender una frase.

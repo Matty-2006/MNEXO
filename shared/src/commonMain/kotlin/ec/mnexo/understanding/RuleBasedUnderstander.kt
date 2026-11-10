@@ -6,6 +6,7 @@ import ec.mnexo.understanding.IntentType.CONTRAST_OFF
 import ec.mnexo.understanding.IntentType.CONTRAST_ON
 import ec.mnexo.understanding.IntentType.CREATE_DOCUMENT
 import ec.mnexo.understanding.IntentType.CREATE_SURVEY
+import ec.mnexo.understanding.IntentType.GENERAL_QUESTION
 import ec.mnexo.understanding.IntentType.GREETING
 import ec.mnexo.understanding.IntentType.HELP
 import ec.mnexo.understanding.IntentType.NO
@@ -16,6 +17,7 @@ import ec.mnexo.understanding.IntentType.REPEAT
 import ec.mnexo.understanding.IntentType.REPEAT_SLOWER
 import ec.mnexo.understanding.IntentType.SEND_MESSAGE
 import ec.mnexo.understanding.IntentType.SPEAK_FASTER
+import ec.mnexo.understanding.IntentType.SPORTS_RESULT
 import ec.mnexo.understanding.IntentType.STOP
 import ec.mnexo.understanding.IntentType.TEXT_BIGGER
 import ec.mnexo.understanding.IntentType.TEXT_SMALLER
@@ -29,16 +31,24 @@ import ec.mnexo.understanding.IntentType.YES
  * Una regla: todas las [groups] deben aparecer en la frase (en cada grupo basta una de sus expresiones).
  * @param maxWords la regla solo aplica a frases cortas (para palabras ambiguas como "para" o "como").
  * @param negatable si la frase dice "no" justo antes, la regla no aplica ("no repitas").
+ * @param sureAtStart si la frase EMPIEZA con la expresión, la regla está segura aunque la frase sea
+ *   larga ("¿en qué año llegó el hombre a la luna?" es una pregunta, diga lo que diga después).
  */
 private class Rule(
     val intent: IntentType,
     val groups: List<List<String>>,
     val maxWords: Int = Int.MAX_VALUE,
     val negatable: Boolean = true,
+    val sureAtStart: Boolean = false,
 )
 
-private fun rule(intent: IntentType, vararg alternatives: String, maxWords: Int = Int.MAX_VALUE, negatable: Boolean = true) =
-    Rule(intent, listOf(alternatives.toList()), maxWords, negatable)
+private fun rule(
+    intent: IntentType,
+    vararg alternatives: String,
+    maxWords: Int = Int.MAX_VALUE,
+    negatable: Boolean = true,
+    sureAtStart: Boolean = false,
+) = Rule(intent, listOf(alternatives.toList()), maxWords, negatable, sureAtStart)
 
 private fun rule(intent: IntentType, first: List<String>, second: List<String>) = Rule(intent, listOf(first, second))
 
@@ -100,6 +110,12 @@ private val CATALOG: List<Rule> = listOf(
     ),
     rule(HELP, "ayuda", "ayudame", "auxilio", maxWords = 2),
 
+    // --- Preguntas reales: fútbol (el equipo se busca después en toda la frase) ---
+    rule(
+        SPORTS_RESULT, "partido", "partidos", "marcador", "resultado", "como quedo", "como le fue", "quien gano",
+        "goles", "futbol", "juega", "jugo", "clasico", "ligapro", "liga pro",
+    ),
+
     // --- Tareas de próximos pasos (se reconocen para responder con honestidad) ---
     rule(CREATE_SURVEY, "encuesta", "cuestionario"),
     rule(CREATE_DOCUMENT, "carta", "documento", "oficio", "solicitud", "escrito", "constancia", "word"),
@@ -113,6 +129,20 @@ private val CATALOG: List<Rule> = listOf(
     rule(GREETING, "hola", "buenos dias", "buenas tardes", "buenas noches", "buen dia", "como estas", "que tal", maxWords = 6),
     rule(YES, "si", "claro", "dale", "de acuerdo", "ok", "okey", "bueno", "correcto", "hazlo", "esta bien", "por supuesto", "listo", maxWords = 3),
     rule(NO, "no", "nada", "no gracias", "ninguno", "no quiero", "mejor no", maxWords = 3, negatable = false),
+
+    // --- Pregunta abierta (al final: en empates ganan las reglas más específicas) ---
+    // Si la frase empieza así, es una pregunta sin duda (no hace falta consultar a la IA).
+    rule(
+        GENERAL_QUESTION, "quien es", "quien fue", "quienes son", "quienes fueron", "que es", "que son", "que fue",
+        "que significa", "cual es", "cuales son", "donde queda", "donde quedan", "cuando fue", "cuando nacio",
+        "cuando murio", "en que ano", "en que siglo", "quien invento", "quien descubrio", "quien escribio",
+        "quien pinto", "cuanto mide", "cuanto pesa", "que sabes de", "explicame", "cuentame sobre", "hablame de",
+        sureAtStart = true,
+    ),
+    rule(
+        GENERAL_QUESTION, "donde esta", "cuantos", "cuantas", "como se hace", "por que", "cuentame de", "busca",
+        "buscame", "investiga",
+    ),
 )
 
 /** Palabras de relleno que no cambian el sentido. */
@@ -138,8 +168,13 @@ class RuleBasedUnderstander(private val assistantName: () -> String = { "MNEXO" 
         }
 
         val (rule, covered) = best ?: return Understanding(IntentType.UNKNOWN, 0f, text)
-        val confidence = (covered.toFloat() / words.size).coerceIn(0f, 1f)
+        val confidence = if (rule.sureAtStart && startsWithRule(rule, words)) 1f else (covered.toFloat() / words.size).coerceIn(0f, 1f)
         return Understanding(rule.intent, confidence, text, extractSlots(rule.intent, words))
+    }
+
+    private fun startsWithRule(rule: Rule, words: List<String>): Boolean = rule.groups.first().any { alternative ->
+        val phrase = alternative.split(' ')
+        phrase.size <= words.size && TextMatching.indexOfPhrase(words.take(phrase.size), phrase) == 0
     }
 
     /** Palabras de la frase sin relleno ni el nombre del asistente ("Oye MNEXO, repite" → "repite"). */

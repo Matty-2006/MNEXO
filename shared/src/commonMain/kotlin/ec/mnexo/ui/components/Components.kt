@@ -36,6 +36,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ec.mnexo.data.settings.MAX_NAME_LENGTH
@@ -140,6 +142,21 @@ fun NameField(value: String, onValueChange: (String) -> Unit, label: String, onD
             imeAction = ImeAction.Done,
         ),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Campo para una clave: se muestra con puntos para que no la lea quien esté al lado. */
+@Composable
+fun SecretField(value: String, onValueChange: (String) -> Unit, label: String) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { if (it.length <= 200) onValueChange(it) },
+        label = { Text(label, style = MaterialTheme.typography.bodyMedium) },
+        textStyle = MaterialTheme.typography.bodyLarge,
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth(),
     )
 }

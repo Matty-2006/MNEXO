@@ -27,8 +27,11 @@ import ec.mnexo.ui.components.ScreenTitle
 import ec.mnexo.ui.components.VoiceControls
 import ec.mnexo.ui.components.VoiceStatus
 import ec.mnexo.ui.theme.MnexoTheme
+import ec.mnexo.understanding.CloudStatus
+import ec.mnexo.ui.components.SecretField
 import ec.mnexo.understanding.LocalAiStatus
 import ec.mnexo.understanding.describe
+import ec.mnexo.voice.NaturalVoiceState
 import ec.mnexo.voice.SpeechRate
 import ec.mnexo.voice.VoiceSource
 import ec.mnexo.voiceprint.VoiceCheckLevel
@@ -51,8 +54,12 @@ fun SettingsScreen(
     /** "7,3 GB de memoria y 12 núcleos". */
     deviceDescription: String,
     onCheckLocalAi: () -> Unit,
+    cloudStatus: CloudStatus,
 ) {
     var useLocalAi by rememberSaveable { mutableStateOf(settings.useLocalAi) }
+    var useInternet by rememberSaveable { mutableStateOf(settings.useInternet) }
+    var useCloudAi by rememberSaveable { mutableStateOf(settings.useCloudAi) }
+    var cloudApiKey by rememberSaveable { mutableStateOf(settings.cloudApiKey) }
     var userName by rememberSaveable { mutableStateOf(settings.userName) }
     var assistantName by rememberSaveable { mutableStateOf(settings.assistantName) }
     var textSizeName by rememberSaveable { mutableStateOf(settings.textSize.name) }
@@ -87,8 +94,30 @@ fun SettingsScreen(
             BigSwitchRow(text = "Alto contraste", checked = highContrast, onCheckedChange = { highContrast = it })
 
             SectionTitle("Voz")
+            when (val natural = voice.naturalVoice) {
+                null, NaturalVoiceState.Ready -> Unit
+                is NaturalVoiceState.Downloading -> {
+                    BodyText("Descargando la voz natural… ${(natural.progress * 100).toInt()} %")
+                    BigSecondaryButton("Cancelar la descarga", onClick = voice.onCancelNaturalVoice)
+                }
+                is NaturalVoiceState.NotInstalled, is NaturalVoiceState.Failed -> {
+                    val size = if (natural is NaturalVoiceState.NotInstalled) natural.sizeMb else (natural as NaturalVoiceState.Failed).sizeMb
+                    BodyText(
+                        (if (natural is NaturalVoiceState.Failed) "No se pudo descargar. " else "") +
+                            "Puedo hablar con una voz natural, que suena como una persona. Se descarga una sola " +
+                            "vez ($size MB) y luego funciona sin internet.",
+                    )
+                    BigButton("Descargar la voz natural", onClick = voice.onDownloadNaturalVoice)
+                }
+            }
+            if (voice.naturalTooSlow) {
+                BodyText(
+                    "Mi voz natural es lenta en este equipo (tardaría bastante en contestar), así que en " +
+                        "«Automática» uso la voz del equipo. Si prefieres la natural aunque haga pausas, elígela abajo.",
+                )
+            }
             BodyText("¿Qué voz uso? Toca una opción para escucharla.")
-            VoiceSource.entries.forEach { option ->
+            voice.sources.forEach { option ->
                 BigRadioOption(
                     text = option.label,
                     selected = option == voiceSource,
@@ -172,6 +201,45 @@ fun SettingsScreen(
                 BigSecondaryButton("Volver a comprobar", onClick = onCheckLocalAi)
             }
 
+            SectionTitle("Internet")
+            BigSwitchRow(
+                text = "Consultar internet para fútbol y preguntas",
+                checked = useInternet,
+                onCheckedChange = { useInternet = it },
+            )
+            BodyText(
+                if (useInternet) {
+                    "Para responder, envío solo lo que preguntas (por ejemplo «Barcelona SC» o «Eloy Alfaro») a ESPN " +
+                        "y a Wikipedia. Nunca envío tu voz ni tus datos. Todo lo demás funciona sin internet."
+                } else {
+                    "Internet apagado: no consulto nada afuera. No podré decirte resultados ni responder preguntas abiertas."
+                },
+            )
+
+            if (useInternet) {
+                SectionTitle("IA en la nube (Google Gemini)")
+                BigSwitchRow(
+                    text = "Usar la IA de Google para entenderte mejor y conversar",
+                    checked = useCloudAi,
+                    onCheckedChange = { useCloudAi = it },
+                )
+                if (useCloudAi) {
+                    BodyText(
+                        "Necesita una clave gratis de Google AI Studio (aistudio.google.com/apikey, cuenta de " +
+                            "una persona mayor de 18 años). Pégala aquí:",
+                    )
+                    SecretField(value = cloudApiKey, onValueChange = { cloudApiKey = it.trim() }, label = "Clave de Gemini")
+                    // Si el instalador ya trae una clave, el estado es "Lista" aunque el campo esté vacío.
+                    BodyText(cloudStatusText(cloudStatus))
+                    BodyText(
+                        "Importante: con el plan gratis, Google puede usar lo que le envío para mejorar sus productos, " +
+                            "y personas de Google pueden leerlo. Envío solo lo que me dices y las últimas frases de " +
+                            "la conversación, nunca tu nombre ni tu voz. No me digas datos privados (cuentas, claves, " +
+                            "enfermedades) mientras esto esté encendido.",
+                    )
+                }
+            }
+
             BigButton("Guardar cambios", onClick = {
                 onSave(
                     settings.copy(
@@ -185,6 +253,9 @@ fun SettingsScreen(
                         ownerVoiceOnly = ownerVoiceOnly,
                         voiceCheckLevel = voiceCheckLevel,
                         useLocalAi = useLocalAi,
+                        useInternet = useInternet,
+                        useCloudAi = useCloudAi,
+                        cloudApiKey = cloudApiKey,
                     ),
                 )
             })
@@ -242,6 +313,15 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+/** Estado de la IA en la nube, en palabras simples. */
+private fun cloudStatusText(status: CloudStatus): String = when (status) {
+    CloudStatus.NoKey -> "Sin clave: por ahora entiendo con la IA de este equipo y el catálogo de frases."
+    CloudStatus.Ready -> "Lista: entiendo frases mal escritas, respondo preguntas y converso. Toca «Guardar cambios»."
+    CloudStatus.QuotaExceeded ->
+        "Se acabó el cupo gratis de hoy. Mientras tanto uso la IA de este equipo; vuelvo a intentar en una hora."
+    CloudStatus.BadKey -> "Google no aceptó la clave. Revisa que esté completa y bien copiada."
 }
 
 @Composable

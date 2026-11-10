@@ -30,6 +30,20 @@ interface ModelStore {
     suspend fun download(onProgress: (Float) -> Unit)
 }
 
+/**
+ * Modelos que vienen DENTRO del instalador (APK o MSI): ya están, no hay nada que descargar.
+ * En Android [modelDir] empieza con "asset:" (se leen directo del APK).
+ */
+class BundledModelStore(override val modelDir: String) : ModelStore {
+    override val isInstalled: Boolean = true
+    override val remainingBytes: Long = 0
+    override suspend fun download(onProgress: (Float) -> Unit) = onProgress(1f)
+
+    companion object {
+        const val ASSET_PREFIX = "asset:"
+    }
+}
+
 /** Lo que cada plataforma aporta: su micrófono y el motor sherpa-onnx en su versión. */
 interface ListenEngine {
     fun openMicrophone(): AudioInput
@@ -128,6 +142,30 @@ class OfflineListener(
         }
     }
 
+    override suspend fun waitForCall(assistantName: String, voiceCheck: VoiceCheck?): WakeResult {
+        val loaded = prepare() ?: return WakeResult.Failed(problemOf(lastResult))
+        val segment = capture(loaded, HANDS_FREE_TIMING, showState = false)
+            ?: return (lastResult as? ListenResult.Failed)?.let { WakeResult.Failed(it.problem) } ?: WakeResult.Silence
+        return try {
+            withContext(Dispatchers.Default) {
+                val text = loaded.stt.transcribe(segment, LISTEN_SAMPLE_RATE).trim()
+                val call = WakeWord.find(text, assistantName)
+                when {
+                    call == null -> WakeResult.Ignored
+                    voiceCheck != null &&
+                        VoicePrints.similarity(loaded.embedder.embed(segment, LISTEN_SAMPLE_RATE), voiceCheck.profile) <
+                        voiceCheck.threshold -> WakeResult.Ignored
+                    call.command.isBlank() -> WakeResult.Called
+                    else -> WakeResult.Command(call.command)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            WakeResult.Failed(ListenProblem.ENGINE_ERROR)
+        }
+    }
+
     /** Resultado de error del último intento de preparar o capturar (si lo hubo). */
     private var lastResult: ListenResult? = null
 
@@ -148,21 +186,28 @@ class OfflineListener(
     }
 
     /** Abre el micrófono y captura una frase; null si no se oyó nada o si falló (ver [lastResult]). */
-    private suspend fun capture(loaded: Engines): FloatArray? {
+    private suspend fun capture(
+        loaded: Engines,
+        timing: ListenTiming = this.timing,
+        /** false en manos libres: se escucha en silencio, sin mostrar "Escuchando" todo el rato. */
+        showState: Boolean = true,
+    ): FloatArray? {
         val microphone = try {
             engine.openMicrophone()
         } catch (e: MicrophoneUnavailableException) {
             lastResult = fail(e.problem)
             return null
         }
-        _state.value = ListenerState.Listening
+        if (showState) _state.value = ListenerState.Listening
         return try {
-            captureUtterance(microphone, loaded.vad, timing).also { if (it == null) _state.value = ListenerState.Ready }
+            captureUtterance(microphone, loaded.vad, timing).also {
+                if (it == null && showState) _state.value = ListenerState.Ready
+            }
         } catch (e: MicrophoneUnavailableException) {
             lastResult = fail(e.problem)
             null
         } catch (e: CancellationException) {
-            _state.value = ListenerState.Ready
+            if (showState) _state.value = ListenerState.Ready
             throw e
         } catch (e: Exception) {
             lastResult = fail(ListenProblem.ENGINE_ERROR)
@@ -189,5 +234,10 @@ class OfflineListener(
     private fun fail(problem: ListenProblem): ListenResult {
         _state.value = ListenerState.Unavailable(problem)
         return ListenResult.Failed(problem)
+    }
+
+    private companion object {
+        /** Manos libres: espera largo a que alguien hable; un llamado con su orden cabe en 10 s. */
+        val HANDS_FREE_TIMING = ListenTiming(waitForSpeechMs = 30_000, maxSpeechMs = 10_000)
     }
 }

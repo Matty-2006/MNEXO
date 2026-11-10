@@ -48,6 +48,23 @@ sealed interface ListenResult {
     data class Failed(val problem: ListenProblem) : ListenResult
 }
 
+/** Resultado de esperar a que la persona llame al asistente por su nombre ("Oye MNEXO"). */
+sealed interface WakeResult {
+    /** "Oye MNEXO, ¿cómo quedó Barcelona?": lo llamó y dijo la orden en la misma frase. */
+    data class Command(val text: String) : WakeResult
+
+    /** Solo lo llamó ("Oye MNEXO"): hay que preguntarle qué necesita y escuchar la orden. */
+    data object Called : WakeResult
+
+    /** Alguien habló sin llamarlo, o no era la voz del dueño. No se hace nada (ni se repite lo oído). */
+    data object Ignored : WakeResult
+
+    /** Nadie habló durante un rato. */
+    data object Silence : WakeResult
+
+    data class Failed(val problem: ListenProblem) : WakeResult
+}
+
 /** Resultado de grabar una frase para registrar la voz. */
 sealed interface VoiceSampleResult {
     class Sample(val embedding: FloatArray, val seconds: Float) : VoiceSampleResult
@@ -80,4 +97,11 @@ interface Listener {
 
     /** Graba una frase y devuelve su huella de voz, para registrar al dueño. */
     suspend fun recordVoiceSample(): VoiceSampleResult
+
+    /**
+     * Modo manos libres: escucha en silencio (sin mostrar "Escuchando") hasta oír una frase y dice si
+     * era un llamado a [assistantName]. Cada llamada escucha una sola frase; quien la usa la repite.
+     */
+    suspend fun waitForCall(assistantName: String, voiceCheck: VoiceCheck? = null): WakeResult =
+        WakeResult.Failed(ListenProblem.ENGINE_ERROR)
 }

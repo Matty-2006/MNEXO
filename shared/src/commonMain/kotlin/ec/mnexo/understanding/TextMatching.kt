@@ -1,5 +1,6 @@
 package ec.mnexo.understanding
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -61,7 +62,13 @@ object TextMatching {
     fun wordMatches(spoken: String, keyword: String): Boolean {
         if (spoken == keyword) return true
         if (keyword.length < 4 || spoken.length < 4) return false
-        if (keyword.length >= 5 && spoken.startsWith(keyword.take(5)) && keyword.startsWith(spoken.take(5))) return true
+        // Mismo comienzo y casi el mismo largo: "grandes" ≈ "grande", "repiteme" ≈ "repite".
+        // Con más diferencia ya son palabras distintas: "contra" no es "contraste".
+        if (keyword.length >= 5 && abs(spoken.length - keyword.length) <= 2 &&
+            spoken.startsWith(keyword.take(5)) && keyword.startsWith(spoken.take(5))
+        ) {
+            return true
+        }
         return similarity(spoken, keyword) >= 0.8f
     }
 

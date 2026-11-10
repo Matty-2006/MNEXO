@@ -2,6 +2,7 @@ package ec.mnexo.listening
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.AssetManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -57,14 +58,25 @@ class SherpaAndroidListenEngine(context: Context) : ListenEngine {
         }
     }
 
+    /**
+     * El oído viene dentro del APK ("asset:listen/asr-es"): se lee directo de los assets. Si no, está en
+     * archivos normales (versiones anteriores que lo descargaban).
+     */
+    private fun locate(modelDir: String, file: String): Pair<AssetManager?, String> =
+        if (modelDir.startsWith(BundledModelStore.ASSET_PREFIX)) {
+            appContext.assets to "${modelDir.removePrefix(BundledModelStore.ASSET_PREFIX)}/$file"
+        } else {
+            null to File(modelDir, file).absolutePath
+        }
+
     override fun createSpeechToText(modelDir: String): SpeechToText {
+        val (assets, model) = locate(modelDir, "model.int8.onnx")
         val recognizer = OfflineRecognizer(
-            // El modelo descargado está en archivos normales, no en los assets.
-            assetManager = null,
+            assetManager = assets,
             config = OfflineRecognizerConfig(
                 modelConfig = OfflineModelConfig(
-                    nemo = OfflineNemoEncDecCtcModelConfig(model = File(modelDir, "model.int8.onnx").absolutePath),
-                    tokens = File(modelDir, "tokens.txt").absolutePath,
+                    nemo = OfflineNemoEncDecCtcModelConfig(model = model),
+                    tokens = locate(modelDir, "tokens.txt").second,
                     numThreads = 2,
                     debug = false,
                     provider = "cpu",
@@ -85,10 +97,11 @@ class SherpaAndroidListenEngine(context: Context) : ListenEngine {
     }
 
     override fun createSpeakerEmbedder(modelDir: String): SpeakerEmbedder {
+        val (assets, model) = locate(modelDir, SpeechModels.SPEAKER_MODEL_FILE)
         val extractor = SpeakerEmbeddingExtractor(
-            assetManager = null,
+            assetManager = assets,
             config = SpeakerEmbeddingExtractorConfig(
-                model = File(modelDir, SpeechModels.SPEAKER_MODEL_FILE).absolutePath,
+                model = model,
                 numThreads = 2,
                 debug = false,
                 provider = "cpu",

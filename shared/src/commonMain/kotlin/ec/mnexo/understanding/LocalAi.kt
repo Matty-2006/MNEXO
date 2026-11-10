@@ -41,6 +41,12 @@ interface LocalAi {
 
     /** Entiende una frase libre. Devuelve null si no pudo (apagada, lenta o respuesta inválida). */
     suspend fun understand(text: String): Understanding?
+
+    /**
+     * Responde [question] en una o dos frases usando SOLO [text] (por ejemplo, un artículo de Wikipedia).
+     * Devuelve null si no está lista, si tarda o si el texto no tiene la respuesta.
+     */
+    suspend fun answerFromText(question: String, text: String): String? = null
 }
 
 /** Equipos que se quedan en el nivel 1 (por ahora, los celulares y las PC con poca memoria). */

@@ -11,7 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Doble de prueba: anota lo que se le pide decir; su estado se controla desde la prueba. */
-private class RecordingSpeaker(initial: SpeakerState = SpeakerState.Idle) : Speaker {
+private class RecordingSpeaker(initial: SpeakerState = SpeakerState.Idle, override val slowness: Float? = null) : Speaker {
     val spoken = mutableListOf<String>()
     var stops = 0
     override val state = MutableStateFlow(initial)
@@ -104,5 +104,34 @@ class FallbackSpeakerTest {
 
         assertEquals(1, system.stops)
         assertEquals(1, own.stops)
+    }
+
+    @Test
+    fun enAutomaticoPrefiereLaVozNaturalSiEsRapida() = runTest {
+        val system = RecordingSpeaker()
+        val natural = RecordingSpeaker(slowness = 0.9f)
+        val speaker = FallbackSpeaker(system, RecordingSpeaker(), backgroundScope + UnconfinedTestDispatcher(testScheduler), natural)
+
+        speaker.speak("Hola", SpeechRate.NORMAL)
+
+        assertEquals(listOf("Hola"), natural.spoken)
+        assertTrue(system.spoken.isEmpty())
+    }
+
+    @Test
+    fun siLaVozNaturalEsLentaEnEsteEquipoUsaLaDelEquipo() = runTest {
+        // Medido en un Redmi Note 10S: la voz natural tarda 2,6 veces lo que dura la frase.
+        val system = RecordingSpeaker()
+        val natural = RecordingSpeaker(slowness = 2.6f)
+        val speaker = FallbackSpeaker(system, RecordingSpeaker(), backgroundScope + UnconfinedTestDispatcher(testScheduler), natural)
+
+        speaker.speak("Hola", SpeechRate.NORMAL)
+        assertEquals(listOf("Hola"), system.spoken)
+        assertTrue(speaker.naturalIsTooSlow)
+
+        // Pero si la persona la elige a propósito, se respeta.
+        speaker.setPreferredSource(VoiceSource.NATURAL)
+        speaker.speak("Igual quiero esta", SpeechRate.NORMAL)
+        assertEquals(listOf("Igual quiero esta"), natural.spoken)
     }
 }

@@ -26,8 +26,11 @@ enum class SpeechRate(val multiplier: Float, val label: String) {
 enum class VoiceSource(val label: String) {
     /** La del equipo si tiene español; si no, la propia de MNEXO. */
     AUTOMATICA("Automática (recomendada)"),
+
+    /** Kokoro: la más humana. Solo donde está disponible (por ahora, Windows). */
+    NATURAL("Voz natural de MNEXO (la más humana)"),
     EQUIPO("La voz de este equipo"),
-    MNEXO("La voz propia de MNEXO");
+    MNEXO("La voz básica de MNEXO");
 
     companion object {
         fun fromStored(value: String?): VoiceSource = entries.firstOrNull { it.name == value } ?: AUTOMATICA
@@ -71,4 +74,13 @@ interface Speaker {
 
     /** Qué voz prefiere la persona. Solo lo usa el altavoz combinado; los demás lo ignoran. */
     fun setPreferredSource(source: VoiceSource) {}
+
+    /**
+     * Cuánto tarda en generar la voz respecto de lo que dura (1 = lo mismo). Mayor que ~1,5 significa
+     * pausas largas al hablar. null = todavía no se midió (o no aplica, como la voz del sistema).
+     */
+    val slowness: Float? get() = null
+
+    /** Voces que se pueden elegir en este equipo (para no ofrecer una que no existe). */
+    val availableSources: List<VoiceSource> get() = VoiceSource.entries.filter { it != VoiceSource.NATURAL }
 }

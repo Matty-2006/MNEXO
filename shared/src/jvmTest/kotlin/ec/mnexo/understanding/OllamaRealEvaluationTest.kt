@@ -53,7 +53,39 @@ class OllamaRealEvaluationTest {
         "Dios le pague por la paciencia" to THANKS,
         "ayer fui al mercado con mi vecina" to UNKNOWN,
         "no repitas eso por favor" to UNKNOWN,
+        "cómo le fue al Barcelona el domingo" to IntentType.SPORTS_RESULT,
+        "sabe si ganó la Liga" to IntentType.SPORTS_RESULT,
+        "qué es la fotosíntesis" to IntentType.GENERAL_QUESTION,
+        "por qué se celebra el día de los difuntos" to IntentType.GENERAL_QUESTION,
     )
+
+    /** Preguntas reales de punta a punta: internet real (ESPN, Wikipedia) + la IA local de este equipo. */
+    @Test
+    fun preguntasRealesConInternet() = runBlocking<Unit> {
+        if (System.getProperty("mnexo.ollama.real") != "true") return@runBlocking
+        val ai = OllamaLocalAi(desktopDeviceProfile())
+        ai.check()
+        val knowledge = ec.mnexo.knowledge.KnowledgeService(ec.mnexo.knowledge.HttpJsonFetcher(), ai)
+        val tiered = TieredUnderstander(RuleBasedUnderstander(), ai) { true }
+        val questions = listOf(
+            "¿cómo quedó el Barcelona?", "cómo le fue a Emelec", "contra quién juega Liga de Quito",
+            "y el Real Madrid?", "cómo quedó la Tri",
+            "¿quién fue Eloy Alfaro?", "cuál es la capital de Australia", "qué es la fotosíntesis",
+            "en qué año llegó el hombre a la luna",
+        )
+        for (q in questions) {
+            val started = System.nanoTime()
+            val understanding = tiered.understand(q)
+            val question = when (understanding.intent) {
+                IntentType.SPORTS_RESULT -> ec.mnexo.knowledge.Question.Sports(q, understanding.slots["equipo"])
+                IntentType.GENERAL_QUESTION -> ec.mnexo.knowledge.Question.General(q, understanding.slots["tema"])
+                else -> null
+            }
+            val answer = question?.let { knowledge.answer(it) } ?: "(entendido como ${understanding.intent})"
+            val ms = (System.nanoTime() - started) / 1_000_000
+            println("[$ms ms] [${understanding.intent} ${understanding.slots}] $q\n    → $answer")
+        }
+    }
 
     @Test
     fun precisionConLaIaRealDeEsteEquipo() = runBlocking<Unit> {
