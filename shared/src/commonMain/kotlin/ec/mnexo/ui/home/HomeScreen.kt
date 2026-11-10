@@ -13,6 +13,7 @@ import ec.mnexo.ui.components.ListenControls
 import ec.mnexo.ui.components.ListenPanel
 import ec.mnexo.ui.components.ScreenColumn
 import ec.mnexo.ui.components.ScreenTitle
+import ec.mnexo.ui.components.StatusCard
 import ec.mnexo.ui.components.TypeToAssistant
 import ec.mnexo.ui.components.VoiceControls
 import ec.mnexo.ui.components.VoiceStatus
@@ -25,6 +26,8 @@ fun HomeScreen(
     voice: VoiceControls,
     listen: ListenControls,
     turns: List<ConversationTurn>,
+    /** La IA local está pensando la respuesta (solo pasa con frases que el nivel 1 no entendió seguro). */
+    thinking: Boolean,
     onSendText: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -39,6 +42,7 @@ fun HomeScreen(
         )
 
         ListenPanel(listen)
+        if (thinking) StatusCard("Pensando en lo que me pediste…")
         TypeToAssistant(onSend = onSendText)
 
         VoiceStatus(state = voice.state, onOpenVoiceSetup = voice.onOpenVoiceSetup)

@@ -123,7 +123,7 @@ private fun TalkButton(onTalk: () -> Unit) {
 }
 
 @Composable
-private fun StatusCard(text: String) {
+internal fun StatusCard(text: String) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.primaryContainer,

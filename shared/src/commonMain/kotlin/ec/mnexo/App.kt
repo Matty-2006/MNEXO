@@ -27,6 +27,8 @@ import ec.mnexo.platform.SystemBackHandler
 import ec.mnexo.platform.rememberMicrophonePermission
 import ec.mnexo.presentation.AppUiState
 import ec.mnexo.presentation.AppViewModel
+import ec.mnexo.understanding.LocalAi
+import ec.mnexo.understanding.LocalAiStatus
 import ec.mnexo.ui.components.ListenControls
 import ec.mnexo.ui.components.VoiceControls
 import ec.mnexo.ui.home.HomeScreen
@@ -48,8 +50,9 @@ fun App(
     listener: Listener,
     voiceProfiles: VoiceProfileStore,
     conversations: ConversationStore,
+    localAi: LocalAi,
 ) {
-    val viewModel = viewModel { AppViewModel(settingsRepository, speaker, listener, voiceProfiles, conversations) }
+    val viewModel = viewModel { AppViewModel(settingsRepository, speaker, listener, voiceProfiles, conversations, localAi) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val speakerState by viewModel.speakerState.collectAsStateWithLifecycle()
@@ -60,6 +63,8 @@ fun App(
     val hasVoiceProfile by viewModel.hasVoiceProfile.collectAsStateWithLifecycle()
     val pendingUnknown by viewModel.pendingUnknown.collectAsStateWithLifecycle()
     val enrollment by viewModel.enrollment.collectAsStateWithLifecycle()
+    val thinking by viewModel.thinking.collectAsStateWithLifecycle()
+    val localAiStatus by viewModel.localAiStatus.collectAsStateWithLifecycle()
     val microphone = rememberMicrophonePermission()
 
     /** Pide el permiso del micrófono justo cuando hace falta, nunca antes. */
@@ -143,6 +148,10 @@ fun App(
                         onSendText = viewModel::sendTypedText,
                         settingsRequested = settingsRequested,
                         onSettingsOpened = viewModel::onSettingsOpened,
+                        thinking = thinking,
+                        localAiStatus = localAiStatus,
+                        deviceDescription = viewModel.device.describe(),
+                        onCheckLocalAi = viewModel::checkLocalAi,
                     )
                 }
             }
@@ -176,6 +185,10 @@ private fun MainScreens(
     onSendText: (String) -> Unit,
     settingsRequested: Boolean,
     onSettingsOpened: () -> Unit,
+    thinking: Boolean,
+    localAiStatus: LocalAiStatus,
+    deviceDescription: String,
+    onCheckLocalAi: () -> Unit,
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
@@ -204,6 +217,9 @@ private fun MainScreens(
             hasVoiceProfile = hasVoiceProfile,
             onRegisterVoice = onRegisterVoice,
             onDeleteVoiceProfile = onDeleteVoiceProfile,
+            localAiStatus = localAiStatus,
+            deviceDescription = deviceDescription,
+            onCheckLocalAi = onCheckLocalAi,
         )
     } else {
         HomeScreen(
@@ -211,6 +227,7 @@ private fun MainScreens(
             voice = voice,
             listen = listen,
             turns = turns,
+            thinking = thinking,
             onSendText = onSendText,
             onOpenSettings = { showSettings = true },
         )

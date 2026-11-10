@@ -32,6 +32,8 @@ data class UserSettings(
     /** Si hay una huella registrada, solo obedece a la voz del dueño. */
     val ownerVoiceOnly: Boolean = true,
     val voiceCheckLevel: VoiceCheckLevel = VoiceCheckLevel.NORMAL,
+    /** Usar la IA de este equipo (nivel 2) cuando esté disponible. Si se apaga, solo el nivel 1. */
+    val useLocalAi: Boolean = true,
     val onboardingCompleted: Boolean = false,
 )
 

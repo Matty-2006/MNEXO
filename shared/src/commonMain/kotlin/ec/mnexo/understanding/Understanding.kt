@@ -39,6 +39,9 @@ enum class IntentType(val available: Boolean = true) {
     UNKNOWN,
 }
 
+/** Quién entendió la frase: sirve para el historial y, más adelante, para medir la precisión de cada nivel. */
+enum class UnderstandingSource { RULES, LOCAL_AI }
+
 /**
  * Resultado de entender una frase.
  * @param confidence 0 a 1: qué parte de la frase explicó la regla que coincidió.
@@ -49,9 +52,10 @@ data class Understanding(
     val confidence: Float,
     val text: String,
     val slots: Map<String, String> = emptyMap(),
+    val source: UnderstandingSource = UnderstandingSource.RULES,
 )
 
-/** Convierte una frase en una intención. El nivel 1 usa reglas locales; el nivel 2 (paso 1.6) usará IA local. */
+/** Convierte una frase en una intención al instante. Es el nivel 1 (reglas locales). */
 fun interface Understander {
     fun understand(text: String): Understanding
 }

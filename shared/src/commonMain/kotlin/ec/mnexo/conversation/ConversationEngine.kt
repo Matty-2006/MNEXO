@@ -40,8 +40,15 @@ class ConversationEngine(
     private val understander: Understander,
     private val time: TimeProvider = SystemTime,
 ) {
-    fun respond(text: String, settings: UserSettings, context: ConversationContext): Pair<Outcome, ConversationContext> {
-        val understanding = understander.understand(text)
+    fun respond(text: String, settings: UserSettings, context: ConversationContext): Pair<Outcome, ConversationContext> =
+        respond(understander.understand(text), settings, context)
+
+    /** Igual, pero con una frase ya entendida (por ejemplo, por la IA local del nivel 2). */
+    fun respond(
+        understanding: Understanding,
+        settings: UserSettings,
+        context: ConversationContext,
+    ): Pair<Outcome, ConversationContext> {
         // "Un poco más" repite el último ajuste (por ejemplo, agrandar otra vez la letra).
         val intent = if (understanding.intent == IntentType.AGAIN) context.lastAdjustment ?: IntentType.AGAIN else understanding.intent
         val outcome = outcomeFor(intent, understanding, settings)

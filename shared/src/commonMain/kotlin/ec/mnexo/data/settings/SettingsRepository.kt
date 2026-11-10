@@ -41,6 +41,7 @@ class DataStoreSettingsRepository(
                 speakOnOpen = prefs[Keys.SPEAK_ON_OPEN] ?: true,
                 ownerVoiceOnly = prefs[Keys.OWNER_VOICE_ONLY] ?: true,
                 voiceCheckLevel = VoiceCheckLevel.fromStored(prefs[Keys.VOICE_CHECK_LEVEL]),
+                useLocalAi = prefs[Keys.USE_LOCAL_AI] ?: true,
                 onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             )
         }
@@ -56,6 +57,7 @@ class DataStoreSettingsRepository(
             prefs[Keys.SPEAK_ON_OPEN] = settings.speakOnOpen
             prefs[Keys.OWNER_VOICE_ONLY] = settings.ownerVoiceOnly
             prefs[Keys.VOICE_CHECK_LEVEL] = settings.voiceCheckLevel.name
+            prefs[Keys.USE_LOCAL_AI] = settings.useLocalAi
             prefs[Keys.ONBOARDING_COMPLETED] = settings.onboardingCompleted
         }
     }
@@ -74,6 +76,7 @@ class DataStoreSettingsRepository(
         val SPEAK_ON_OPEN = booleanPreferencesKey("speak_on_open")
         val OWNER_VOICE_ONLY = booleanPreferencesKey("owner_voice_only")
         val VOICE_CHECK_LEVEL = stringPreferencesKey("voice_check_level")
+        val USE_LOCAL_AI = booleanPreferencesKey("use_local_ai")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 }

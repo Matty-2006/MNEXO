@@ -19,7 +19,15 @@ import ec.mnexo.conversation.TurnRole
 import ec.mnexo.conversation.currentEpochMillis
 import ec.mnexo.data.settings.DEFAULT_ASSISTANT_NAME
 import ec.mnexo.listening.VoiceSampleResult
+import ec.mnexo.device.DevicePlatform
+import ec.mnexo.device.DeviceProfile
+import ec.mnexo.understanding.BasicOnlyAi
+import ec.mnexo.understanding.LocalAi
+import ec.mnexo.understanding.LocalAiStatus
 import ec.mnexo.understanding.RuleBasedUnderstander
+import ec.mnexo.understanding.TieredUnderstander
+import ec.mnexo.understanding.Understanding
+import kotlinx.coroutines.flow.first
 import ec.mnexo.voiceprint.VoiceCheck
 import ec.mnexo.voiceprint.VoicePrints
 import ec.mnexo.voiceprint.VoiceProfileStore
@@ -70,13 +78,17 @@ class AppViewModel(
     private val listener: Listener,
     private val voiceProfiles: VoiceProfileStore,
     private val conversations: ConversationStore,
+    /** IA local (nivel 2). Por defecto, solo el nivel 1. */
+    private val localAi: LocalAi = BasicOnlyAi(DeviceProfile(totalRamMb = 0, cpuCores = 1, platform = DevicePlatform.ANDROID)),
     time: TimeProvider = SystemTime,
 ) : ViewModel() {
 
-    private val engine = ConversationEngine(
-        understander = RuleBasedUnderstander { currentSettings()?.assistantName ?: DEFAULT_ASSISTANT_NAME },
-        time = time,
-    )
+    private val rules = RuleBasedUnderstander { currentSettings()?.assistantName ?: DEFAULT_ASSISTANT_NAME }
+
+    private val engine = ConversationEngine(understander = rules, time = time)
+
+    /** Nivel 1 al instante; nivel 2 (IA local) solo si el nivel 1 duda y la IA está lista y encendida. */
+    private val understander = TieredUnderstander(rules, localAi) { currentSettings()?.useLocalAi == true }
 
     /** Lo que el asistente recuerda de esta conversación (por ejemplo, el último ajuste para "un poco más"). */
     private var conversationContext = ConversationContext()
@@ -102,9 +114,14 @@ class AppViewModel(
 
     fun completeOnboarding(settings: UserSettings) = save(settings.copy(onboardingCompleted = true))
 
-    fun updateSettings(settings: UserSettings) = save(settings)
+    fun updateSettings(settings: UserSettings) {
+        // Si se vuelve a encender la IA, se comprueba otra vez (pudo instalarse mientras estaba apagada).
+        if (settings.useLocalAi && currentSettings()?.useLocalAi == false) checkLocalAi()
+        save(settings)
+    }
 
     fun deleteAllData() {
+        cancelThinking()
         stopListening()
         speaker.stop()
         _lastSpoken.value = null
@@ -183,7 +200,8 @@ class AppViewModel(
     fun startListening() {
         if (listenJob?.isActive == true) return
         val settings = currentSettings() ?: return
-        // Se calla antes de escuchar, para no oírse a sí mismo.
+        // Se calla antes de escuchar, para no oírse a sí mismo; lo que estaba pensando ya no importa.
+        cancelThinking()
         speaker.stop()
         _pendingUnknown.value = null
         val voiceCheck = voiceProfile?.takeIf { settings.ownerVoiceOnly }
@@ -220,18 +238,70 @@ class AppViewModel(
     /** La persona escribió en lugar de hablar: se trata igual que si lo hubiera dicho. */
     fun sendTypedText(text: String) {
         if (text.isBlank()) return
+        cancelThinking()
         stopListening()
         speaker.stop()
         handleUserText(text.trim())
     }
 
+    // ---- Comprensión escalonada (nivel 1 + IA local) ----
+
+    /** Estado de la IA local, para Ajustes. */
+    val localAiStatus: StateFlow<LocalAiStatus> = localAi.status
+
+    /** Capacidad del equipo medida al abrir la app ("7,3 GB de memoria y 12 núcleos"). */
+    val device: DeviceProfile get() = localAi.device
+
+    private val _thinking = MutableStateFlow(false)
+
+    /** La IA local está pensando la respuesta (se muestra "Pensando…"). */
+    val thinking: StateFlow<Boolean> = _thinking.asStateFlow()
+
+    private var thinkJob: Job? = null
+    private var checkJob: Job? = null
+
+    /** Busca la IA local y mide su velocidad (al abrir la app y con "Volver a comprobar"). */
+    fun checkLocalAi() {
+        if (checkJob?.isActive == true) return
+        checkJob = viewModelScope.launch { localAi.check() }
+    }
+
+    private fun cancelThinking() {
+        thinkJob?.cancel()
+        thinkJob = null
+        _thinking.value = false
+    }
+
     /**
-     * Corazón de la conversación: entiende la frase, ejecuta la acción (si la hay), responde en voz
-     * alta y guarda ambos turnos en el historial.
+     * Entiende la frase: si el nivel 1 está seguro, responde al instante; si duda y la IA local está
+     * lista, la consulta mientras muestra "Pensando…".
      */
     private fun handleUserText(text: String) {
+        if (currentSettings() == null) return
+        val quick = understander.quick(text)
+        if (!understander.willAskLocalAi(quick)) {
+            respondTo(quick)
+            return
+        }
+        cancelThinking()
+        _thinking.value = true
+        val job = viewModelScope.launch {
+            val understanding = understander.refine(quick)
+            _thinking.value = false
+            respondTo(understanding)
+        }
+        thinkJob = job
+        job.invokeOnCompletion { if (thinkJob === job) _thinking.value = false }
+    }
+
+    /**
+     * Corazón de la conversación: con la frase ya entendida, ejecuta la acción (si la hay), responde en
+     * voz alta y guarda ambos turnos en el historial.
+     */
+    private fun respondTo(understanding: Understanding) {
         val settings = currentSettings() ?: return
-        val (outcome, newContext) = engine.respond(text, settings, conversationContext)
+        val text = understanding.text
+        val (outcome, newContext) = engine.respond(understanding, settings, conversationContext)
         conversationContext = newContext
         remember(ConversationTurn(TurnRole.PERSONA, text, outcome.understanding.intent.name, currentEpochMillis()))
 
@@ -279,6 +349,10 @@ class AppViewModel(
         viewModelScope.launch {
             voiceProfile = voiceProfiles.load()
             _hasVoiceProfile.value = voiceProfile != null
+        }
+        // Al abrir: busca la IA local en segundo plano. Mientras tanto se entiende con el nivel 1.
+        viewModelScope.launch {
+            if (repository.settings.first().useLocalAi) checkLocalAi()
         }
     }
 
@@ -386,6 +460,7 @@ class AppViewModel(
     fun openVoiceSetup(): Boolean = speaker.openVoiceSetup()
 
     override fun onCleared() {
+        thinkJob?.cancel()
         listenJob?.cancel()
         speaker.stop()
     }

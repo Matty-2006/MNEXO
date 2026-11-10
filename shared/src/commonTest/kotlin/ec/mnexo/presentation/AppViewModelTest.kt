@@ -17,6 +17,12 @@ import ec.mnexo.voice.Phrases
 import ec.mnexo.voice.Speaker
 import ec.mnexo.voice.SpeakerState
 import ec.mnexo.voice.SpeechRate
+import ec.mnexo.understanding.FakeLocalAi
+import ec.mnexo.understanding.IntentType
+import ec.mnexo.understanding.LocalAi
+import ec.mnexo.understanding.Understanding
+import kotlinx.coroutines.CompletableDeferred
+import kotlin.test.assertFalse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -345,5 +351,92 @@ class AppViewModelTest {
 
         assertTrue(speaker.stopCalls > 0)
         assertEquals(null, viewModel.lastSpoken.value)
+    }
+
+    // ---- Nivel 2: IA local ----
+
+    private val freePhrase = "oiga no alcanzo a distinguir lo que sale escrito"
+
+    @Test
+    fun conLaIaLocalEntiendeUnaFraseLibreYLaAplica() = runTest {
+        val repository = FakeSettingsRepository(ready)
+        val speaker = FakeSpeaker()
+        val conversations = FakeConversations()
+        val ai = FakeLocalAi(answer = IntentType.TEXT_BIGGER)
+        val viewModel = AppViewModel(repository, speaker, FakeListener(), FakeProfileStore(), conversations, ai)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.sendTypedText(freePhrase)
+
+        assertEquals(listOf(freePhrase), ai.asked)
+        assertEquals(TextSize.MUY_GRANDE, repository.settings.value.textSize)
+        assertEquals("Listo, puse las letras más grandes.", speaker.spoken.last().first)
+        assertEquals("TEXT_BIGGER", conversations.turns.value.first { it.role == TurnRole.PERSONA }.intent)
+        assertFalse(viewModel.thinking.value)
+    }
+
+    @Test
+    fun siLaPersonaApagoLaIaNoSeLaConsulta() = runTest {
+        val speaker = FakeSpeaker()
+        val ai = FakeLocalAi(answer = IntentType.TEXT_BIGGER)
+        val repository = FakeSettingsRepository(ready.copy(useLocalAi = false))
+        val viewModel = AppViewModel(repository, speaker, FakeListener(), FakeProfileStore(), FakeConversations(), ai)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.sendTypedText(freePhrase)
+
+        assertTrue(ai.asked.isEmpty())
+        assertEquals(TextSize.GRANDE, repository.settings.value.textSize)
+    }
+
+    @Test
+    fun muestraPensandoMientrasLaIaResponde() = runTest {
+        val speaker = FakeSpeaker()
+        val pending = CompletableDeferred<Understanding?>()
+        val ai = object : LocalAi by FakeLocalAi() {
+            override suspend fun understand(text: String) = pending.await()
+        }
+        val viewModel = AppViewModel(FakeSettingsRepository(ready), speaker, FakeListener(), FakeProfileStore(), FakeConversations(), ai)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.sendTypedText(freePhrase)
+        assertTrue(viewModel.thinking.value, "Se muestra «Pensando…»")
+        val spokenBefore = speaker.spoken.size
+
+        pending.complete(null) // la IA no pudo: se responde con el nivel 1
+
+        assertFalse(viewModel.thinking.value)
+        assertEquals(spokenBefore + 1, speaker.spoken.size)
+        // Solo con reglas, "escrito" se confunde con "escribir un documento" (y lo dice con honestidad).
+        assertTrue(speaker.spoken.last().first.startsWith("Todavía no sé"))
+    }
+
+    @Test
+    fun hablarDeNuevoCancelaLoQueEstabaPensando() = runTest {
+        val speaker = FakeSpeaker()
+        val ai = object : LocalAi by FakeLocalAi() {
+            override suspend fun understand(text: String): Understanding? = CompletableDeferred<Understanding?>().await()
+        }
+        val viewModel = AppViewModel(FakeSettingsRepository(ready), speaker, FakeListener(), FakeProfileStore(), FakeConversations(), ai)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.sendTypedText(freePhrase)
+        viewModel.sendTypedText("repite")
+
+        assertFalse(viewModel.thinking.value)
+    }
+
+    @Test
+    fun alAbrirBuscaLaIaLocalSoloSiEstaEncendida() = runTest {
+        var checks = 0
+        val ai = object : LocalAi by FakeLocalAi() {
+            override suspend fun check() {
+                checks++
+            }
+        }
+        AppViewModel(FakeSettingsRepository(ready), FakeSpeaker(), FakeListener(), FakeProfileStore(), FakeConversations(), ai)
+        AppViewModel(FakeSettingsRepository(ready.copy(useLocalAi = false)), FakeSpeaker(), FakeListener(), FakeProfileStore(), FakeConversations(), ai)
+
+        assertEquals(1, checks)
     }
 }

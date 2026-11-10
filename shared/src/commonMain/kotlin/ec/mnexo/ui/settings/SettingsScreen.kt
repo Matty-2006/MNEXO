@@ -27,6 +27,8 @@ import ec.mnexo.ui.components.ScreenTitle
 import ec.mnexo.ui.components.VoiceControls
 import ec.mnexo.ui.components.VoiceStatus
 import ec.mnexo.ui.theme.MnexoTheme
+import ec.mnexo.understanding.LocalAiStatus
+import ec.mnexo.understanding.describe
 import ec.mnexo.voice.SpeechRate
 import ec.mnexo.voice.VoiceSource
 import ec.mnexo.voiceprint.VoiceCheckLevel
@@ -45,7 +47,12 @@ fun SettingsScreen(
     hasVoiceProfile: Boolean,
     onRegisterVoice: () -> Unit,
     onDeleteVoiceProfile: () -> Unit,
+    localAiStatus: LocalAiStatus,
+    /** "7,3 GB de memoria y 12 núcleos". */
+    deviceDescription: String,
+    onCheckLocalAi: () -> Unit,
 ) {
+    var useLocalAi by rememberSaveable { mutableStateOf(settings.useLocalAi) }
     var userName by rememberSaveable { mutableStateOf(settings.userName) }
     var assistantName by rememberSaveable { mutableStateOf(settings.assistantName) }
     var textSizeName by rememberSaveable { mutableStateOf(settings.textSize.name) }
@@ -144,6 +151,27 @@ fun SettingsScreen(
                 BigSecondaryButton("Borrar mi huella de voz", onClick = { confirmDeleteVoice = true })
             }
 
+            SectionTitle("Cómo te entiendo")
+            BodyText("Este equipo tiene $deviceDescription.")
+            val canUseLocalAi = localAiStatus !is LocalAiStatus.BasicOnly
+            if (canUseLocalAi) {
+                BigSwitchRow(
+                    text = "Usar la IA de este equipo para entender frases libres",
+                    checked = useLocalAi,
+                    onCheckedChange = { useLocalAi = it },
+                )
+            }
+            BodyText(
+                if (canUseLocalAi && !useLocalAi) {
+                    "La IA está apagada: entiendo con el nivel básico (un catálogo de frases), sin internet."
+                } else {
+                    localAiStatus.describe()
+                },
+            )
+            if (canUseLocalAi && useLocalAi && localAiStatus !is LocalAiStatus.Checking) {
+                BigSecondaryButton("Volver a comprobar", onClick = onCheckLocalAi)
+            }
+
             BigButton("Guardar cambios", onClick = {
                 onSave(
                     settings.copy(
@@ -156,6 +184,7 @@ fun SettingsScreen(
                         speakOnOpen = speakOnOpen,
                         ownerVoiceOnly = ownerVoiceOnly,
                         voiceCheckLevel = voiceCheckLevel,
+                        useLocalAi = useLocalAi,
                     ),
                 )
             })

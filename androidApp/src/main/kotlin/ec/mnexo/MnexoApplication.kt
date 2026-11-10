@@ -6,11 +6,14 @@ import ec.mnexo.data.db.createConversationStore
 import ec.mnexo.data.settings.SETTINGS_FILE_NAME
 import ec.mnexo.data.settings.SettingsRepository
 import ec.mnexo.data.settings.createSettingsRepository
+import ec.mnexo.device.androidDeviceProfile
 import ec.mnexo.listening.HttpModelStore
 import ec.mnexo.listening.Listener
 import ec.mnexo.listening.OfflineListener
 import ec.mnexo.listening.SherpaAndroidListenEngine
 import ec.mnexo.listening.SpeechModels
+import ec.mnexo.understanding.BasicOnlyAi
+import ec.mnexo.understanding.LocalAi
 import ec.mnexo.voice.AndroidSpeaker
 import ec.mnexo.voice.FallbackSpeaker
 import ec.mnexo.voice.SherpaAndroidSpeaker
@@ -46,4 +49,7 @@ class MnexoApplication : Application() {
 
     /** Historial de conversación en la base de datos local (Room / SQLite). */
     val conversations: ConversationStore by lazy { createConversationStore(this) }
+
+    /** Comprensión: por ahora el celular usa el nivel 1 (catálogo de frases, sin internet). */
+    val localAi: LocalAi by lazy { BasicOnlyAi(androidDeviceProfile(this)) }
 }

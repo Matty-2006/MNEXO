@@ -71,11 +71,21 @@ kotlin {
             // Fecha y hora local ("¿qué hora es?")
             implementation(libs.kotlinx.datetime)
         }
+        jvmMain.dependencies {
+            // Leer y escribir JSON para hablar con la IA local (Ollama). Solo la biblioteca, sin plugin.
+            implementation(libs.kotlinx.serialization.json)
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutinesTest)
         }
     }
+}
+
+// Evaluación con el Ollama real del equipo: solo si se pide con -PmnexoOllamaReal=true.
+tasks.named<Test>("jvmTest") {
+    systemProperty("mnexo.ollama.real", providers.gradleProperty("mnexoOllamaReal").getOrElse("false"))
+    testLogging { showStandardStreams = providers.gradleProperty("mnexoOllamaReal").isPresent }
 }
 
 dependencies {

@@ -7,10 +7,12 @@ import androidx.compose.ui.window.rememberWindowState
 import ec.mnexo.data.db.createConversationStore
 import ec.mnexo.data.settings.SETTINGS_FILE_NAME
 import ec.mnexo.data.settings.createSettingsRepository
+import ec.mnexo.device.desktopDeviceProfile
 import ec.mnexo.listening.HttpModelStore
 import ec.mnexo.listening.OfflineListener
 import ec.mnexo.listening.SherpaDesktopListenEngine
 import ec.mnexo.listening.SpeechModels
+import ec.mnexo.understanding.OllamaLocalAi
 import ec.mnexo.voice.FallbackSpeaker
 import ec.mnexo.voice.SherpaDesktopSpeaker
 import ec.mnexo.voice.WindowsSpeaker
@@ -35,6 +37,8 @@ fun main() {
     val voiceProfiles = DpapiVoiceProfileStore(File(dataDir, "voiceprint.bin"))
     // Historial de conversación en la base de datos local (Room / SQLite).
     val conversations = createConversationStore(dataDir)
+    // Comprensión de nivel 2: IA local con Ollama, solo si el equipo tiene capacidad (se mide aquí).
+    val localAi = OllamaLocalAi(desktopDeviceProfile())
 
     application {
         Window(
@@ -52,6 +56,7 @@ fun main() {
                 listener = listener,
                 voiceProfiles = voiceProfiles,
                 conversations = conversations,
+                localAi = localAi,
             )
         }
     }

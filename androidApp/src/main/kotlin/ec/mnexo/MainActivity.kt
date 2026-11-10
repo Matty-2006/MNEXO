@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
                 listener = mnexo.listener,
                 voiceProfiles = mnexo.voiceProfiles,
                 conversations = mnexo.conversations,
+                localAi = mnexo.localAi,
             )
         }
     }
