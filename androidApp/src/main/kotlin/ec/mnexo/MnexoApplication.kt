@@ -5,6 +5,7 @@ import ec.mnexo.conversation.ConversationStore
 import ec.mnexo.data.db.createConversationStore
 import ec.mnexo.data.settings.SETTINGS_FILE_NAME
 import ec.mnexo.data.settings.SettingsRepository
+import ec.mnexo.data.KeystoreSecretStore
 import ec.mnexo.data.settings.createSettingsRepository
 import ec.mnexo.device.androidDeviceProfile
 import ec.mnexo.knowledge.HttpJsonFetcher
@@ -32,7 +33,8 @@ import java.util.Properties
 class MnexoApplication : Application() {
     val settingsRepository: SettingsRepository by lazy {
         // filesDir es la carpeta privada de la app: otras apps no pueden leerla.
-        createSettingsRepository(filesDir.resolve(SETTINGS_FILE_NAME).absolutePath)
+        // La clave de Gemini va aparte, cifrada con el Android Keystore como la huella de voz.
+        createSettingsRepository(filesDir.resolve(SETTINGS_FILE_NAME).absolutePath, KeystoreSecretStore(this))
     }
 
     /** Voz natural de MNEXO (viene en el APK); si no, la del celular con español; si no, la básica. */

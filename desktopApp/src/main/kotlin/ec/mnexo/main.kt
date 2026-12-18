@@ -6,6 +6,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import ec.mnexo.data.db.createConversationStore
 import ec.mnexo.data.settings.SETTINGS_FILE_NAME
+import ec.mnexo.data.DpapiSecretStore
 import ec.mnexo.data.settings.createSettingsRepository
 import ec.mnexo.device.desktopDeviceProfile
 import ec.mnexo.knowledge.HttpJsonFetcher
@@ -28,7 +29,11 @@ import java.io.File
 fun main() {
     // En Windows los datos van a %APPDATA%\MNEXO (por ejemplo C:\Users\Mateo\AppData\Roaming\MNEXO).
     val dataDir = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "MNEXO").apply { mkdirs() }
-    val settingsRepository = createSettingsRepository(File(dataDir, SETTINGS_FILE_NAME).absolutePath)
+    // La clave de Gemini va aparte, cifrada con DPAPI como la huella de voz.
+    val settingsRepository = createSettingsRepository(
+        File(dataDir, SETTINGS_FILE_NAME).absolutePath,
+        DpapiSecretStore(File(dataDir, "cloud_key.bin")),
+    )
     // Lo que viene dentro del instalador (oído, voz natural y, si se configuró, la clave de Gemini).
     val bundled = System.getProperty("compose.application.resources.dir")?.let(::File)
     // Voz natural (Kokoro): viene en el instalador. Si faltara, se puede descargar desde Ajustes.

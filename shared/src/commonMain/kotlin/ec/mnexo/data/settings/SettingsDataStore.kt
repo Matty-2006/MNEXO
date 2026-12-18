@@ -14,8 +14,8 @@ const val SETTINGS_FILE_NAME = "mnexo_settings.preferences_pb"
  * Punto de entrada para Android y Windows: solo necesitan decir dónde guardar el archivo.
  * Así no dependen de DataStore y podríamos cambiar el almacenamiento sin tocarlas.
  */
-fun createSettingsRepository(filePath: String): SettingsRepository =
-    DataStoreSettingsRepository(createSettingsDataStore(filePath))
+fun createSettingsRepository(filePath: String, secrets: SecretStore? = null): SettingsRepository =
+    DataStoreSettingsRepository(createSettingsDataStore(filePath), secrets)
 
 /**
  * Crea el almacén de preferencias en la ruta indicada.

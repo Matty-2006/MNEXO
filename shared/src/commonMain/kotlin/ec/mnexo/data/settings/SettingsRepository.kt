@@ -10,8 +10,15 @@ import ec.mnexo.voice.SpeechRate
 import ec.mnexo.voice.VoiceSource
 import ec.mnexo.voiceprint.VoiceCheckLevel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okio.IOException
 
 /** Dónde y cómo se guardan las preferencias. La interfaz permite cambiar el almacenamiento sin tocar la interfaz gráfica. */
@@ -23,14 +30,48 @@ interface SettingsRepository {
     suspend fun clear()
 }
 
+/**
+ * @param secrets dónde guardar la clave de Gemini cifrada. Si es null (pruebas antiguas), la clave se
+ *   guarda con las demás preferencias, como antes.
+ */
 class DataStoreSettingsRepository(
     private val dataStore: DataStore<Preferences>,
+    private val secrets: SecretStore? = null,
 ) : SettingsRepository {
 
-    override val settings: Flow<UserSettings> = dataStore.data
+    private val prefsFlow: Flow<Preferences> = dataStore.data
         // Si el archivo no se puede leer, la app sigue funcionando con los valores por defecto.
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
-        .map { prefs ->
+
+    /** Clave descifrada en memoria; null hasta leerla por primera vez. */
+    private val secretKey = MutableStateFlow<String?>(null)
+    private val secretMutex = Mutex()
+
+    override val settings: Flow<UserSettings> = if (secrets == null) {
+        prefsFlow.map { prefs -> toSettings(prefs, prefs[Keys.CLOUD_API_KEY].orEmpty()) }
+    } else {
+        combine(prefsFlow, secretKey.onStart { loadSecretOnce(secrets) }.filterNotNull()) { prefs, key ->
+            toSettings(prefs, key)
+        }
+    }
+
+    /**
+     * Lee la clave cifrada una sola vez. Si una versión anterior la dejó sin cifrar en las preferencias,
+     * la pasa al almacén cifrado y la borra de ahí.
+     */
+    private suspend fun loadSecretOnce(store: SecretStore) = secretMutex.withLock {
+        if (secretKey.value != null) return@withLock
+        val legacy = prefsFlow.first()[Keys.CLOUD_API_KEY]?.trim().orEmpty()
+        var key = store.load().orEmpty()
+        if (legacy.isNotEmpty() && key.isEmpty()) {
+            store.save(legacy)
+            key = legacy
+        }
+        if (legacy.isNotEmpty()) dataStore.edit { it.remove(Keys.CLOUD_API_KEY) }
+        secretKey.value = key
+    }
+
+    private fun toSettings(prefs: Preferences, cloudApiKey: String) =
             UserSettings(
                 userName = prefs[Keys.USER_NAME].orEmpty(),
                 assistantName = prefs[Keys.ASSISTANT_NAME] ?: DEFAULT_ASSISTANT_NAME,
@@ -45,12 +86,20 @@ class DataStoreSettingsRepository(
                 useInternet = prefs[Keys.USE_INTERNET] ?: true,
                 handsFree = prefs[Keys.HANDS_FREE] ?: false,
                 useCloudAi = prefs[Keys.USE_CLOUD_AI] ?: true,
-                cloudApiKey = prefs[Keys.CLOUD_API_KEY].orEmpty(),
+                cloudApiKey = cloudApiKey,
                 onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             )
-        }
 
     override suspend fun save(settings: UserSettings) {
+        val key = settings.cloudApiKey.trim()
+        if (secrets != null) {
+            loadSecretOnce(secrets)
+            // La clave va cifrada y aparte; se guarda primero para que los ajustes nuevos ya la traigan.
+            if (key != secretKey.value) {
+                if (key.isEmpty()) secrets.delete() else secrets.save(key)
+                secretKey.value = key
+            }
+        }
         dataStore.edit { prefs ->
             prefs[Keys.USER_NAME] = sanitizeName(settings.userName)
             prefs[Keys.ASSISTANT_NAME] = sanitizeAssistantName(settings.assistantName)
@@ -65,13 +114,16 @@ class DataStoreSettingsRepository(
             prefs[Keys.USE_INTERNET] = settings.useInternet
             prefs[Keys.HANDS_FREE] = settings.handsFree
             prefs[Keys.USE_CLOUD_AI] = settings.useCloudAi
-            // La clave se guarda solo en la carpeta privada de la app (Android) o del usuario (Windows).
-            prefs[Keys.CLOUD_API_KEY] = settings.cloudApiKey.trim()
+            if (secrets == null) prefs[Keys.CLOUD_API_KEY] = key else prefs.remove(Keys.CLOUD_API_KEY)
             prefs[Keys.ONBOARDING_COMPLETED] = settings.onboardingCompleted
         }
     }
 
     override suspend fun clear() {
+        secrets?.let { store ->
+            store.delete()
+            secretKey.value = ""
+        }
         dataStore.edit { it.clear() }
     }
 
