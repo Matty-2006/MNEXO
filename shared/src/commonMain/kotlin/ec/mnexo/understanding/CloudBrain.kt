@@ -198,6 +198,7 @@ class GeminiBrain(
             IntentType.CONTRAST_ON -> "activar alto contraste o colores más fuertes"
             IntentType.CONTRAST_OFF -> "quitar el alto contraste"
             IntentType.OPEN_SETTINGS -> "abrir los ajustes del asistente"
+            IntentType.CLEAR_HISTORY -> "borrar u olvidar el historial de la conversación"
             IntentType.WHAT_TIME -> "pregunta la hora actual"
             IntentType.WHAT_DATE -> "pregunta la fecha de hoy"
             IntentType.WHO_ARE_YOU -> "pregunta quién es el asistente o su nombre"

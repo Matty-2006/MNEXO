@@ -2,6 +2,7 @@ package ec.mnexo.understanding
 
 import ec.mnexo.understanding.IntentType.AGAIN
 import ec.mnexo.understanding.IntentType.CALL
+import ec.mnexo.understanding.IntentType.CLEAR_HISTORY
 import ec.mnexo.understanding.IntentType.CONTRAST_OFF
 import ec.mnexo.understanding.IntentType.CONTRAST_ON
 import ec.mnexo.understanding.IntentType.CREATE_DOCUMENT
@@ -122,6 +123,11 @@ private val CATALOG: List<Rule> = listOf(
     rule(ORDER_FOOD, "pedir comida", "comida", "combo", "kfc", "uber eats", "pedido", "almuerzo", "pizza", "pollo"),
     rule(SEND_MESSAGE, "mensaje", "whatsapp", "escribele", "mandale", "enviale", "manda un", "envia un"),
     rule(CALL, "llama", "llamar", "llamale", "llamada", "marca", "marcale", "marcar", "telefonea", "comunicame"),
+    rule(
+        CLEAR_HISTORY,
+        listOf("borra", "borrar", "borres", "olvida", "olvidar", "elimina", "eliminar", "limpia", "limpiar"),
+        listOf("conversacion", "conversaciones", "historial", "lo que hablamos", "nuestra charla"),
+    ),
     rule(OPEN_APP, "abre", "abrir", "abreme", "entra a", "entrar a", "aplicacion"),
 
     // --- Cortesía ---

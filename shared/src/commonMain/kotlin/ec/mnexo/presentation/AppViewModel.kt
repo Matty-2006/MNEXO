@@ -491,6 +491,7 @@ class AppViewModel(
             AppAction.OpenSettings -> _settingsRequested.value = true
             is AppAction.UpdateSettings -> save(action.settings)
             is AppAction.LookUp -> lookUp(action.question)
+            AppAction.ClearHistory -> clearHistory()
         }
         outcome.reply?.let { reply ->
             // Si cambió la velocidad, la respuesta ya se dice a la velocidad nueva.
@@ -503,6 +504,18 @@ class AppViewModel(
             else -> _lastSpoken.value
         }
         assistantText?.let { remember(ConversationTurn(TurnRole.ASISTENTE, it, timestampMs = currentEpochMillis())) }
+    }
+
+    /** Borra el historial guardado (ya confirmado por la persona con un «sí»). */
+    private fun clearHistory() {
+        recentForCloud.clear()
+        viewModelScope.launch {
+            try {
+                conversations.clear()
+            } catch (e: Exception) {
+                _errorMessage.value = "No pude borrar la conversación. Inténtalo de nuevo."
+            }
+        }
     }
 
     /** Busca la respuesta en internet mientras muestra "Pensando…", y luego la dice. */

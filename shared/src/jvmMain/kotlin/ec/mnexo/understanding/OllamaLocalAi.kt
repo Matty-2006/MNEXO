@@ -344,6 +344,7 @@ class OllamaLocalAi(
             IntentType.CONTRAST_ON -> "activar alto contraste o fondo oscuro"
             IntentType.CONTRAST_OFF -> "quitar el alto contraste, volver a colores normales"
             IntentType.OPEN_SETTINGS -> "abrir los ajustes o la configuración del asistente"
+            IntentType.CLEAR_HISTORY -> "borrar u olvidar el historial de la conversación"
             IntentType.WHAT_TIME -> "pregunta la hora"
             IntentType.WHAT_DATE -> "pregunta la fecha, el día, el mes o el año"
             IntentType.WHO_ARE_YOU -> "pregunta quién o qué es el asistente, o su nombre"

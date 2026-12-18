@@ -1,7 +1,11 @@
 package ec.mnexo.understanding
 
-/** Lo que la persona quiere. [available] = MNEXO ya sabe hacerlo; si no, lo dice con honestidad. */
-enum class IntentType(val available: Boolean = true) {
+/**
+ * Lo que la persona quiere. [available] = MNEXO ya sabe hacerlo; si no, lo dice con honestidad.
+ * [sensitive] = acción delicada (borra datos, habla con otras personas o gasta dinero): MNEXO siempre
+ * pregunta antes y solo actúa con un «sí» claro de la persona.
+ */
+enum class IntentType(val available: Boolean = true, val sensitive: Boolean = false) {
     // Control de la conversación
     STOP,
     REPEAT,
@@ -15,6 +19,10 @@ enum class IntentType(val available: Boolean = true) {
     CONTRAST_ON,
     CONTRAST_OFF,
     OPEN_SETTINGS,
+
+    // Privacidad
+    /** Borrar el historial de la conversación guardado en el equipo. */
+    CLEAR_HISTORY(sensitive = true),
 
     // Información
     WHAT_TIME,
@@ -38,9 +46,9 @@ enum class IntentType(val available: Boolean = true) {
     // Tareas que llegarán en próximos pasos
     CREATE_DOCUMENT(available = false),
     CREATE_SURVEY(available = false),
-    CALL(available = false),
-    SEND_MESSAGE(available = false),
-    ORDER_FOOD(available = false),
+    CALL(available = false, sensitive = true),
+    SEND_MESSAGE(available = false, sensitive = true),
+    ORDER_FOOD(available = false, sensitive = true),
     OPEN_APP(available = false),
 
     UNKNOWN,

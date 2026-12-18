@@ -226,6 +226,22 @@ class AppViewModelTest {
     }
 
     @Test
+    fun borrarLaConversacionPorVozPideConfirmacion() = runTest {
+        val speaker = FakeSpeaker()
+        val conversations = FakeConversations()
+        val viewModel = AppViewModel(FakeSettingsRepository(ready), speaker, FakeListener(), FakeProfileStore(), conversations)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+
+        viewModel.sendTypedText("qué hora es")
+        viewModel.sendTypedText("borra nuestra conversación")
+        assertTrue(conversations.turns.value.size >= 4, "todavía no se borró nada")
+        assertTrue(speaker.spoken.last().first.startsWith("¿Quieres que borre"))
+
+        viewModel.sendTypedText("sí")
+        assertEquals(listOf("Listo, borré nuestra conversación."), conversations.turns.value.map { it.text })
+    }
+
+    @Test
     fun noEntendiRepiteLoAnteriorMasDespacio() = runTest {
         val repository = FakeSettingsRepository(ready)
         val speaker = FakeSpeaker()
